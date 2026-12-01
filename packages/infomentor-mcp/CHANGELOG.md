@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0-se.1
+
+Released from the jonatantreijs/family-mcp fork.
+
+- Swedish InfoMentor support: BankID browser sign-in, child switching, and
+  calendar, news, and learning-log tools.
+- Release tags, archives, and the installer now come from
+  `jonatantreijs/family-mcp`. The `-se` prerelease suffix keeps fork versions
+  apart from upstream `infomentor-mcp` releases.
+
 ## 0.9.5
 
 Released 2026-10-14.

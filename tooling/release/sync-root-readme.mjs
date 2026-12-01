@@ -19,14 +19,15 @@ let output = await readFile(file, 'utf8');
 for (const pkg of packages) {
   const tag = `${pkg.name}@${pkg.version}`;
 
+  // Keep each line's repository owner: this fork releases some servers, upstream the rest.
   const installUrlPattern = new RegExp(
-    `https://raw\\.githubusercontent\\.com/olafurns7/family-mcp/${pkg.name}@\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?/packages/${pkg.name}/install\\.sh`,
+    `https://raw\\.githubusercontent\\.com/([\\w-]+/family-mcp)/${pkg.name}@\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?/packages/${pkg.name}/install\\.sh`,
     'g',
   );
 
   output = output.replaceAll(
     installUrlPattern,
-    `https://raw.githubusercontent.com/olafurns7/family-mcp/${tag}/packages/${pkg.name}/install.sh`,
+    `https://raw.githubusercontent.com/$1/${tag}/packages/${pkg.name}/install.sh`,
   );
 }
 

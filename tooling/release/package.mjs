@@ -8,6 +8,9 @@ const relativeFile = z
   .regex(/^[\w.-]+(?:\/[\w.-]+)*$/)
   .refine((path) => !path.split('/').includes('..'));
 
+/** The GitHub repository that hosts this fork's release tags, assets, and installers. */
+export const RELEASE_REPO = 'jonatantreijs/family-mcp';
+
 /** Every native server package, in the order the root README lists them. */
 export const PACKAGE_NAMES = /** @type {const} */ ([
   'abler-mcp',

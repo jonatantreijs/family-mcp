@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { DOCUMENTATION_FILES, readPackage } from './package.mjs';
+import { DOCUMENTATION_FILES, RELEASE_REPO, readPackage } from './package.mjs';
 import { renderInstall } from './render-install.mjs';
 
 const { values } = parseArgs({
@@ -13,7 +13,7 @@ const pkg = await readPackage(values.package);
 
 const tag = `${pkg.name}@${pkg.version}`;
 
-const installUrl = `https://raw.githubusercontent.com/olafurns7/family-mcp/${tag}/packages/${pkg.name}/install.sh`;
+const installUrl = `https://raw.githubusercontent.com/${RELEASE_REPO}/${tag}/packages/${pkg.name}/install.sh`;
 
 const files = ['README.md', ...DOCUMENTATION_FILES[pkg.name]].map((file) => join(pkg.root, file));
 
@@ -23,17 +23,14 @@ for (const file of files) {
   let text = await readFile(file, 'utf8');
   text = text.replace(
     new RegExp(
-      `https://raw\\.githubusercontent\\.com/olafurns7/(?:${pkg.name}/[^/]+|family-mcp/[^/]+/packages/${pkg.name})/install\\.sh`,
+      `https://raw\\.githubusercontent\\.com/${RELEASE_REPO}/[^/]+/packages/${pkg.name}/install\\.sh`,
       'g',
     ),
     installUrl,
   );
   text = text.replace(
-    new RegExp(
-      `https://github\\.com/olafurns7/(?:${pkg.name}|family-mcp)/releases/tag/[^\\s)\\x60]+`,
-      'g',
-    ),
-    `https://github.com/olafurns7/family-mcp/releases/tag/${tag}`,
+    new RegExp(`https://github\\.com/${RELEASE_REPO}/releases/tag/[^\\s)\\x60]+`, 'g'),
+    `https://github.com/${RELEASE_REPO}/releases/tag/${tag}`,
   );
   text = text.replace(
     new RegExp(`${pkg.name}@\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?`, 'g'),

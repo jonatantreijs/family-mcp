@@ -100,7 +100,7 @@ jobs:
             assert.equal(readFileSync(join(output, `${file}.sha256`), 'utf8').trim(), `${digest}  ${file}`);
           }
           copyFileSync(`packages/${name}/install.sh`, join(output, 'install.sh'));
-          const repo = 'olafurns7/family-mcp';
+          const repo = process.env.GITHUB_REPOSITORY;
           let changelog = '';
           const changelogPath = `packages/${name}/CHANGELOG.md`;
           if (existsSync(changelogPath)) {

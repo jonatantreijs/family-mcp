@@ -53,16 +53,16 @@ await test('release generation, version tags, and package-specific assets stay c
   const directory = await mkdtemp(join(tmpdir(), 'family-release-test-'));
 
   const rootReadme = [
-    'curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/abler-mcp@0.0.1/packages/abler-mcp/install.sh | sh',
-    'curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/abler-mcp@0.0.1/packages/abler-mcp/install.sh | sh',
-    'curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/infomentor-mcp@0.0.1/packages/infomentor-mcp/install.sh | sh',
-    'curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/infomentor-mcp@0.0.1/packages/infomentor-mcp/install.sh | sh -s -- --with-warp',
-    'curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/infomentor-mcp@0.0.1/packages/infomentor-mcp/install.sh | sh -s -- --without-warp',
-    'curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/inna-mcp@0.0.1/packages/inna-mcp/install.sh | sh',
-    'curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/kronan-mcp@0.0.1/packages/kronan-mcp/install.sh | sh',
-    'curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/dominos-mcp@0.0.1/packages/dominos-mcp/install.sh | sh',
-    'curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/vedur-mcp@0.0.1/packages/vedur-mcp/install.sh | sh',
-    'curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/kronan-mcp@0.0.1/packages/kronan-mcp/install.sh | sh',
+    'curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/abler-mcp@0.0.1/packages/abler-mcp/install.sh | sh',
+    'curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/abler-mcp@0.0.1/packages/abler-mcp/install.sh | sh',
+    'curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/infomentor-mcp@0.0.1/packages/infomentor-mcp/install.sh | sh',
+    'curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/infomentor-mcp@0.0.1/packages/infomentor-mcp/install.sh | sh -s -- --with-warp',
+    'curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/infomentor-mcp@0.0.1/packages/infomentor-mcp/install.sh | sh -s -- --without-warp',
+    'curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/inna-mcp@0.0.1/packages/inna-mcp/install.sh | sh',
+    'curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/kronan-mcp@0.0.1/packages/kronan-mcp/install.sh | sh',
+    'curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/dominos-mcp@0.0.1/packages/dominos-mcp/install.sh | sh',
+    'curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/vedur-mcp@0.0.1/packages/vedur-mcp/install.sh | sh',
+    'curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/kronan-mcp@0.0.1/packages/kronan-mcp/install.sh | sh',
   ].join('\n');
 
   try {
@@ -78,7 +78,7 @@ await test('release generation, version tags, and package-specific assets stay c
       };
 
       await writeFile(join(root, 'package.json'), JSON.stringify(manifest));
-      const stale = `https://raw.githubusercontent.com/olafurns7/family-mcp/${name}@0.0.1/packages/${name}/install.sh\nhttps://github.com/olafurns7/family-mcp/releases/download/${name}@0.0.1/${name}-0.0.1-darwin-arm64.tar.gz\nCurrent ${name}@0.0.1 archive ${name}-0.0.1-darwin-arm64.tar.gz\n`;
+      const stale = `https://raw.githubusercontent.com/jonatantreijs/family-mcp/${name}@0.0.1/packages/${name}/install.sh\nhttps://github.com/jonatantreijs/family-mcp/releases/download/${name}@0.0.1/${name}-0.0.1-darwin-arm64.tar.gz\nCurrent ${name}@0.0.1 archive ${name}-0.0.1-darwin-arm64.tar.gz\n`;
 
       const docs = ['README.md', ...DOCUMENTATION_FILES[name]];
 
@@ -344,7 +344,12 @@ await test('Turbo release synchronization preserves root README pins', async () 
     const setVersion = async (name, version) => {
       const file = join(workspace, 'packages', name, 'package.json');
       const original = await readFile(file, 'utf8');
-      const updated = original.replace(/"version": "\d+\.\d+\.\d+"/, `"version": "${version}"`);
+
+      const updated = original.replace(
+        /"version": "\d+\.\d+\.\d+(?:-[\w.-]+)?"/,
+        `"version": "${version}"`,
+      );
+
       assert.notEqual(updated, original);
       await writeFile(file, updated);
     };

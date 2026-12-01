@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readPackage } from './package.mjs';
+import { RELEASE_REPO, readPackage } from './package.mjs';
 
 /** @param {Awaited<ReturnType<typeof readPackage>>} pkg */
 export async function renderInstall(pkg) {
@@ -25,6 +25,7 @@ export async function renderInstall(pkg) {
 
   const replacements = {
     NAME: pkg.name,
+    REPO: RELEASE_REPO,
     SHORT: pkg.name.replace('-mcp', ''),
     ENV: pkg.envPrefix,
     VERSION: pkg.version,
