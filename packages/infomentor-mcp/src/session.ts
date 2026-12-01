@@ -15,6 +15,38 @@ export const LOGIN_URL = 'https://im1.infomentor.is/production/mentor/';
 
 export const PARENT_URL = 'https://minn.infomentor.is/';
 
+/**
+ * Which national InfoMentor installation this server talks to: Iceland by default, Sweden with
+ * `INFOMENTOR_REGION=se`. The region picks the parent app and whether password login exists.
+ */
+export type Region = 'is' | 'se';
+
+/** `INFOMENTOR_REGION`: `is` (default) or `se`, case-insensitive; anything else is refused. */
+export function region(): Region {
+  const value = (process.env['INFOMENTOR_REGION'] ?? '').trim().toLowerCase();
+
+  if (value === '' || value === 'is' || value === 'iceland') return 'is';
+
+  if (value === 'se' || value === 'sweden') return 'se';
+  throw new InfoMentorError('INVALID_CONFIGURATION', 'INFOMENTOR_REGION must be is or se.');
+}
+
+/** The parent app of the configured region. */
+export function parentUrl(): string {
+  return region() === 'se' ? 'https://hub.infomentor.se/' : PARENT_URL;
+}
+
+/** The password-login page. Swedish accounts sign in with BankID, which needs a browser. */
+export function loginUrl(): string {
+  if (region() === 'se')
+    throw new InfoMentorError(
+      'INVALID_CONFIGURATION',
+      'Swedish InfoMentor signs in with BankID, not a password. Run infomentor-mcp login on a computer with Chrome to sign in in a browser window.',
+    );
+
+  return LOGIN_URL;
+}
+
 /** A session file holds a cookie jar and identifiers; anything larger is not one. */
 export const SESSION_MAX_BYTES = 1_048_576;
 
@@ -55,8 +87,11 @@ export function loginRequiredError(): InfoMentorError {
 
 export type HttpFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+/** Both national domains are trusted whatever the region; the region only picks the apps. */
 const isInfoMentorHost = (host: string): boolean =>
-  host === 'infomentor.is' || host.endsWith('.infomentor.is');
+  ['infomentor.is', 'infomentor.se'].some(
+    (domain) => host === domain || host.endsWith(`.${domain}`),
+  );
 
 export function trustedUrl(value: string): URL {
   let url: URL;
@@ -74,10 +109,15 @@ export function trustedUrl(value: string): URL {
     url.username ||
     url.password
   ) {
-    throw new InfoMentorError(
-      'INVALID_CONFIGURATION',
-      'Only HTTPS hosts under infomentor.is are supported.',
-    );
+    throw region() === 'se'
+      ? new InfoMentorError(
+          'INVALID_CONFIGURATION',
+          'Only HTTPS hosts under infomentor.se are supported.',
+        )
+      : new InfoMentorError(
+          'INVALID_CONFIGURATION',
+          'Only HTTPS hosts under infomentor.is are supported.',
+        );
   }
 
   return url;
@@ -205,6 +245,12 @@ export const messagesRequestSchema = z
     search: z.string().max(500).default(''),
     page: z.number().int().min(1).max(100_000).default(1),
     pageSize: z.number().int().min(1).max(100).default(20),
+    allChildren: z
+      .boolean()
+      .default(false)
+      .describe(
+        'Read the messages of every registered child (each child sees a different set) and merge them by id, then select the original child again. page and pageSize apply per child.',
+      ),
   })
   .strict();
 
@@ -244,7 +290,22 @@ export const messagesPageResponseSchema = z
   .object({ items: z.array(z.unknown()), more: z.boolean() })
   .transform(({ items, more }) => ({ ...parseItems(items, messageSummarySchema), more }));
 
+/** A listed message: copies are folded into `duplicateIds`; `childIds` comes with allChildren. */
+export const messageListItemSchema = messageSummarySchema.extend({
+  childIds: z
+    .array(z.string())
+    .optional()
+    .describe('Children whose context showed the message (allChildren only).'),
+  duplicateIds: z
+    .array(z.number().int())
+    .optional()
+    .describe(
+      'Ids of other copies of the same message (same sender, subject and day), folded into this item.',
+    ),
+});
+
 export const messagesSchema = messagesPageSchema.extend({
+  items: z.array(messageListItemSchema),
   page: z.number().int().positive(),
   pageSize: z.number().int().positive(),
   folder: z.enum(['inbox', 'sent']),
@@ -293,6 +354,155 @@ export const notificationsSchema = notificationsDataSchema.extend({
   includeCleared: z.boolean(),
   retrievedAt: z.iso.datetime(),
 });
+
+const calendarDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+/** Days since the epoch of a real `YYYY-MM-DD` date; undefined for anything else. */
+export function calendarDay(text: string): number | undefined {
+  const time = Date.parse(`${text}T00:00:00Z`);
+
+  if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== text)
+    return undefined;
+
+  return time / 86_400_000;
+}
+
+export const calendarRequestSchema = z
+  .object({
+    startDate: calendarDateSchema.describe('First day, YYYY-MM-DD.'),
+    endDate: calendarDateSchema
+      .optional()
+      .describe(
+        'Last day, YYYY-MM-DD; default six days after startDate; at most 30 days after it.',
+      ),
+  })
+  .strict()
+  .superRefine(({ startDate, endDate }, context) => {
+    const first = calendarDay(startDate);
+    const last = endDate === undefined ? undefined : calendarDay(endDate);
+
+    const invalid = (key: string): void =>
+      context.addIssue({
+        code: 'custom',
+        path: [key],
+        message: 'Use a calendar date as YYYY-MM-DD.',
+      });
+
+    if (first === undefined) invalid('startDate');
+
+    if (endDate !== undefined && last === undefined) invalid('endDate');
+
+    if (first === undefined || (endDate !== undefined && last === undefined)) return;
+
+    const end = last ?? first + 6;
+
+    if (end < first || end - first > 30)
+      context.addIssue({
+        code: 'custom',
+        path: ['endDate'],
+        message: 'endDate must be on or after startDate and at most 30 days later.',
+      });
+  });
+
+/** The inclusive calendar range, with `endDate` defaulting to six days after `startDate`. */
+export function calendarRange(request: z.infer<typeof calendarRequestSchema>) {
+  const first = calendarDay(request.startDate) ?? 0;
+
+  return {
+    startDate: request.startDate,
+    endDate: request.endDate ?? new Date((first + 6) * 86_400_000).toISOString().slice(0, 10),
+  };
+}
+
+export const newsRequestSchema = z
+  .object({ limit: z.number().int().min(1).max(200).default(20) })
+  .strict();
+
+const attachmentSchema = z.object({ title: z.string(), url: z.string().nullable() });
+
+export const calendarEventSchema = z.object({
+  id: z.number().int(),
+  title: z.string(),
+  text: z.string(),
+  allDay: z.boolean(),
+  startDate: z.string(),
+  endDate: z.string(),
+  startTime: z.string(),
+  endTime: z.string(),
+  entryTypeId: z.number().int().nullable(),
+  hasAttachments: z.boolean(),
+  attachments: z.array(attachmentSchema).optional(),
+});
+
+export const calendarSchema = z.object({
+  startDate: z.string(),
+  endDate: z.string(),
+  children: z.array(
+    z.object({
+      childId: z.string(),
+      name: z.string(),
+      events: z.array(calendarEventSchema),
+      timetable: z.array(timetableEntrySchema),
+      skipped: skippedSchema,
+    }),
+  ),
+  retrievedAt: z.iso.datetime(),
+});
+
+export const newsItemSchema = z.object({
+  id: z.number().int(),
+  title: z.string(),
+  text: z.string(),
+  publishedDate: z.string(),
+  publishedBy: z.string(),
+  attachments: z.array(attachmentSchema),
+});
+
+export const newsSchema = z.object({
+  items: z.array(newsItemSchema.extend({ childIds: z.array(z.string()) })),
+  more: z.boolean(),
+  skipped: skippedSchema,
+  retrievedAt: z.iso.datetime(),
+});
+
+export const learnlogEntrySchema = z.object({
+  id: z.number().int(),
+  title: z.string(),
+  text: z.string(),
+  subjects: z.string(),
+  group: z.string(),
+  lastModified: z.string(),
+  attachments: z.array(attachmentSchema),
+  mediaCount: z.number().int(),
+});
+
+export const learnlogSchema = z.object({
+  children: z.array(
+    z.object({
+      childId: z.string(),
+      name: z.string(),
+      entries: z.array(learnlogEntrySchema),
+      skipped: skippedSchema,
+    }),
+  ),
+  retrievedAt: z.iso.datetime(),
+});
+
+export type CalendarRequest = z.input<typeof calendarRequestSchema>;
+
+export type NewsRequest = z.input<typeof newsRequestSchema>;
+
+export type Calendar = z.infer<typeof calendarSchema>;
+
+export type CalendarEvent = z.infer<typeof calendarEventSchema>;
+
+export type NewsItem = z.infer<typeof newsItemSchema>;
+
+export type News = z.infer<typeof newsSchema>;
+
+export type LearnlogEntry = z.infer<typeof learnlogEntrySchema>;
+
+export type Learnlog = z.infer<typeof learnlogSchema>;
 
 export type MessagesRequest = z.input<typeof messagesRequestSchema>;
 

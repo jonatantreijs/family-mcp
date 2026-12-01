@@ -335,7 +335,94 @@ async function handle(request: Request): Promise<Response> {
     });
   }
 
+  const second = state.selected !== 'child-1';
+
+  if (path === '/calendarv2/calendarv2/getentries') {
+    const event = {
+      id: second ? 202 : 201,
+      title: 'Skautar &amp; hjálmur',
+      text: '<p>Takið með&nbsp;<b>skauta</b></p><ul><li>Vatn</li><li>Nesti</li></ul><script>x()</script>',
+      description: '',
+      isAllDayEvent: true,
+      startDate: fields.get('startDate'),
+      endDate: fields.get('startDate'),
+      startTime: '',
+      endTime: '',
+      calendarEntryTypeId: 2,
+      hasAttachments: !second,
+      extra: 'private-upstream-value',
+    };
+
+    return Response.json([
+      { ...event, id: 210, startTime: '13:00', isAllDayEvent: false, hasAttachments: false },
+      event,
+      { title: 'No id' },
+    ]);
+  }
+
+  if (path === '/calendarv2/calendarv2/getattachments')
+    return Response.json({
+      attachments: [
+        { fileName: 'Dagskrá.pdf', url: '/Resources/Resource/Download/1?api=IM2' },
+        { title: 'Elsewhere', url: 'https://example.com/x' },
+        { size: 1 },
+      ],
+    });
+
+  if (path === '/timetable/timetable/gettimetablelist')
+    return Response.json([second ? { ...entry, title: 'Sund' } : entry, { title: null }]);
+
+  if (path === '/Communication/News/GetNewsList') {
+    const post = {
+      id: 301,
+      title: 'Jólaball',
+      content: '<div>Velkomin &amp; gleðileg jól</div>',
+      publishedDate: '2026-11-30T12:00:00',
+      publishedBy: 'Skólastjóri',
+      attachments: [{ name: 'Boð', downloadUrl: 'https://minn.infomentor.is/Resources/1' }],
+    };
+
+    return Response.json({
+      items: second
+        ? [post, { ...post, id: 302, publishedDate: '2026-12-01T08:00:00' }, { id: 'x' }]
+        : [post],
+    });
+  }
+
+  if (path === '/learnlog/learnlog/getlearnlogs')
+    return Response.json([
+      {
+        id: second ? 402 : 401,
+        title: 'Vika 48',
+        text: '<p>Við lásum<br>og skrifuðum</p>',
+        subjectsCoursesDisplayString: 'Íslenska',
+        groupName: '3. bekkur',
+        lastModifiedOn: '2026-11-28',
+        attachments: [],
+        media: [{}, {}],
+      },
+      { title: 'No id' },
+    ]);
+
   if (path === '/Message/message/GetMessages') {
+    if (fields.get('messageText') === 'school') {
+      const copy = { ...summary, messageSubject: 'Skautar &amp; hjálmur' };
+
+      return Response.json({
+        items: second
+          ? [
+              { ...copy, id: 61 },
+              { ...copy, id: 62 },
+              { ...summary, id: 41 },
+            ]
+          : [
+              { ...summary, id: 41 },
+              { ...summary, id: 42, timeSent: '12.09.2026 09:00' },
+            ],
+        more: second,
+      });
+    }
+
     if (fields.get('messageText') === 'malformed')
       return new Response('{"items":"private-upstream-value"}');
     const item = state.oddItems
@@ -352,6 +439,9 @@ async function handle(request: Request): Promise<Response> {
 
   if (path === '/Message/message/GetMessage') {
     const id = Number(fields.get('id'));
+
+    // Only the sibling can see this one; InfoMentor answers an empty body to anyone else.
+    if (id === 61 && !second) return new Response('');
 
     return Response.json({
       ...summary,
@@ -546,6 +636,28 @@ const scenarios: Scenario[] = [
         args: SESSION,
       },
       { cli: ['status', '--session', 'session.json'] },
+    ],
+  },
+  {
+    name: 'school',
+    seed: SYNTHETIC,
+    steps: [
+      {
+        serve: [
+          ['infomentor_get_calendar', { startDate: '2026-12-01' }],
+          ['infomentor_get_calendar', { startDate: '2026-12-01', endDate: '2026-12-31' }],
+          ['infomentor_get_calendar', { startDate: '2026-12-01', endDate: '2027-01-01' }],
+          ['infomentor_get_calendar', { startDate: '2026-02-30' }],
+          ['infomentor_get_news', {}],
+          ['infomentor_get_news', { limit: 1 }],
+          ['infomentor_get_learnlog', {}],
+          ['infomentor_get_messages', { search: 'school' }],
+          ['infomentor_get_messages', { search: 'school', allChildren: true }],
+          ['infomentor_get_message', { id: 61 }],
+          ['infomentor_get_overview', {}],
+        ],
+        args: SESSION,
+      },
     ],
   },
   {
@@ -1630,11 +1742,11 @@ for (const name of expectedLoginDiagnostics.keys()) {
 
 const counts = { surfaces, commands, served, requests };
 
-// Each side listed the 7 default tools, and all 11 with --allow-setup-tools; the reads succeeded
+// Each side listed the 10 default tools, and all 14 with --allow-setup-tools; the reads succeeded
 // and reached the fake upstream.
 if (
   !only &&
-  (JSON.stringify(surfaces) !== '[7,11,7,7,11,7]' ||
+  (JSON.stringify(surfaces) !== '[10,14,10,10,14,10]' ||
     commands < cliCases.length ||
     served < 75 ||
     requests < 750)

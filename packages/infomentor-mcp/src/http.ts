@@ -5,7 +5,7 @@ import { readBody, ResponseBodyTooLargeError } from '@family-mcp/mcp-runtime';
 import {
   InfoMentorError,
   MAX_RATE_LIMIT_MS,
-  PARENT_URL,
+  parentUrl,
   loginRequiredError,
   pupilSchema,
   type HttpFetch,
@@ -72,7 +72,7 @@ export class InfoMentorHttp {
     value: string,
     fields?: URLSearchParams,
     signal?: AbortSignal,
-    source = PARENT_URL,
+    source = parentUrl(),
   ): Promise<HttpPage> {
     if (Date.now() < this.cooldownUntil)
       throw new InfoMentorError(
@@ -214,7 +214,7 @@ export class InfoMentorHttp {
 
   async isAuthenticated(signal?: AbortSignal): Promise<boolean> {
     const page = await this.request(
-      new URL('authentication/authentication/isauthenticated/', PARENT_URL).href,
+      new URL('authentication/authentication/isauthenticated/', parentUrl()).href,
       new URLSearchParams(),
       signal,
     );
@@ -233,6 +233,26 @@ export class InfoMentorHttp {
     if (!(await this.isAuthenticated(signal))) throw loginRequiredError();
   }
 
+  /**
+   * A form POST to a parent-app endpoint, returning the body of a school page. Some endpoints
+   * answer an empty body for an item the selected child cannot see.
+   */
+  async postApp(
+    path: string,
+    fields: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const page = await this.request(
+      new URL(path, parentUrl()).href,
+      new URLSearchParams(fields),
+      signal,
+    );
+
+    requireSchoolPage(page);
+
+    return page.text;
+  }
+
   /** InfoMentor's read endpoints use form POSTs, including paging and search. */
   async readAppData<T>(
     path: string,
@@ -240,16 +260,10 @@ export class InfoMentorHttp {
     schema: z.ZodType<T>,
     signal?: AbortSignal,
   ): Promise<T> {
-    const page = await this.request(
-      new URL(path, PARENT_URL).href,
-      new URLSearchParams(fields),
-      signal,
-    );
-
-    requireSchoolPage(page);
+    const text = await this.postApp(path, fields, signal);
 
     try {
-      return schema.parse(JSON.parse(page.text));
+      return schema.parse(JSON.parse(text));
     } catch {
       throw new InfoMentorError(
         'UNEXPECTED_PAGE',
@@ -259,7 +273,7 @@ export class InfoMentorHttp {
   }
 
   async readParent(signal?: AbortSignal, childId?: string): Promise<z.infer<typeof parentSchema>> {
-    const page = await this.request(PARENT_URL, undefined, signal);
+    const page = await this.request(parentUrl(), undefined, signal);
     requireSchoolPage(page);
     let parent = parseParent(page.text);
 
@@ -278,10 +292,10 @@ export class InfoMentorHttp {
             'UNEXPECTED_PAGE',
             'InfoMentor did not provide a child switch link.',
           );
-        const url = trustedUrl(new URL(child.switchPupilUrl, PARENT_URL).href);
+        const url = trustedUrl(new URL(child.switchPupilUrl, parentUrl()).href);
 
         if (
-          url.origin !== new URL(PARENT_URL).origin ||
+          url.origin !== new URL(parentUrl()).origin ||
           !/^\/Account\/PupilSwitcher\/SwitchPupil\/\d+$/i.test(url.pathname) ||
           url.search ||
           url.hash
@@ -323,7 +337,7 @@ function requireSchoolPage(page: HttpPage): void {
   const url = new URL(page.url);
 
   if (
-    url.origin !== new URL(PARENT_URL).origin ||
+    url.origin !== new URL(parentUrl()).origin ||
     /^\/authentication\/authentication\/login(?:callback)?\b/i.test(url.pathname)
   )
     throw loginRequiredError();

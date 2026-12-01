@@ -136,7 +136,7 @@ n$2/bin/kronan-mcp-warp
   trap 'rm -rf "$temporary"; if [ -n "$staging" ]; then rm -rf "$staging"; fi; if [ -n "$command_tmp" ]; then rm -rf "$command_tmp"; fi' 0
   trap 'exit 1' 1 2 15
   archive="kronan-mcp-$version-$platform-$arch.tar.gz"
-  release="https://github.com/olafurns7/family-mcp/releases/download/kronan-mcp@$version"
+  release="https://github.com/jonatantreijs/family-mcp/releases/download/kronan-mcp@$version"
   curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$release/$archive" -o "$temporary/$archive"
   curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$release/$archive.sha256" -o "$temporary/checksum"
   actual=$(cd "$temporary" && $checksum_tool "$archive")
@@ -226,7 +226,7 @@ n$2/bin/kronan-mcp-warp
     fi
   fi
   printf 'Installed kronan-mcp %s at %s/bin/kronan-mcp\n' "$version" "$prefix"
-  printf 'Use that absolute path in your MCP client. Setup: https://github.com/olafurns7/family-mcp/tree/kronan-mcp@%s/packages/kronan-mcp#readme\n' "$version"
+  printf 'Use that absolute path in your MCP client. Setup: https://github.com/jonatantreijs/family-mcp/tree/kronan-mcp@%s/packages/kronan-mcp#readme\n' "$version"
   case ":${PATH:-}:" in *":$prefix/bin:"*) ;; *) printf 'For terminal use, add %s/bin to PATH.\n' "$prefix" ;; esac
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "infomentor-mcp",
-  "version": "0.9.5",
+  "version": "0.10.0-se.1",
   "description": "Local MCP server for Icelandic InfoMentor parent accounts with direct HTTP login",
   "keywords": [
     "iceland",
@@ -8,15 +8,15 @@
     "mcp",
     "school"
   ],
-  "homepage": "https://github.com/olafurns7/family-mcp/tree/main/packages/infomentor-mcp#readme",
+  "homepage": "https://github.com/jonatantreijs/family-mcp/tree/main/packages/infomentor-mcp#readme",
   "bugs": {
-    "url": "https://github.com/olafurns7/family-mcp/issues"
+    "url": "https://github.com/jonatantreijs/family-mcp/issues"
   },
   "license": "MIT",
   "author": "Ólafur Nils Sigurðsson",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/olafurns7/family-mcp.git",
+    "url": "git+https://github.com/jonatantreijs/family-mcp.git",
     "directory": "packages/infomentor-mcp"
   },
   "type": "module",
@@ -62,6 +62,9 @@
         "infomentor_select_child",
         "infomentor_get_messages",
         "infomentor_get_message",
+        "infomentor_get_calendar",
+        "infomentor_get_news",
+        "infomentor_get_learnlog",
         "infomentor_get_notifications",
         "infomentor_collect_updates"
       ],

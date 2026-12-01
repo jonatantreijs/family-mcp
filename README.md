@@ -71,7 +71,7 @@ Other sign-in paths (capture an existing Chrome session, import cookies), headle
 ## InfoMentor
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/olafurns7/family-mcp/infomentor-mcp@0.9.5/packages/infomentor-mcp/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/jonatantreijs/family-mcp/infomentor-mcp@0.10.0-se.1/packages/infomentor-mcp/install.sh | sh
 ```
 
 Upgrading replaces the command but not a running server; restart the MCP host, or

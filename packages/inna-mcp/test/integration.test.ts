@@ -2123,8 +2123,10 @@ test('a broken output pipe under the real stdio runtime cancels the timer and ab
     await finish();
   `);
 
+  // The one stdout 'error' listener left is the SDK stdio transport's own (2.3.0+): after close
+  // it swallows late write errors so a broken pipe cannot crash the process.
   expect(probe.stderr).toBe(
-    '{"instances":1,"timers":1,"cancelled":1,"calls":[1],"aborted":[false,true,0]}',
+    '{"instances":1,"timers":1,"cancelled":1,"calls":[1],"aborted":[false,true,1]}',
   );
   expect(probe.code).toBe(0);
 });

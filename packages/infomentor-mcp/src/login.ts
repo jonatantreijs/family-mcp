@@ -4,7 +4,7 @@ import { credentialsSchema, readCredentials, type Credentials } from './credenti
 import {
   captureSession,
   InfoMentorError,
-  LOGIN_URL,
+  loginUrl,
   rateLimitCooldown,
   readSession,
   restoreCookies,
@@ -49,7 +49,8 @@ export async function authenticate(
 
   if (!checked.success)
     throw new InfoMentorError('INVALID_CONFIGURATION', 'Enter a valid username and password.');
-  const page = await http.request(LOGIN_URL, undefined, signal, LOGIN_URL);
+  const loginPage = loginUrl();
+  const page = await http.request(loginPage, undefined, signal, loginPage);
 
   const form = parseForms(page.text).find(
     (candidate) => candidate.fields.has('__VIEWSTATE') && candidate.fields.has('__EVENTVALIDATION'),
@@ -59,7 +60,7 @@ export async function authenticate(
     throw new InfoMentorError('UNEXPECTED_PAGE', 'InfoMentor returned an unsupported login form.');
   const action = trustedUrl(new URL(form.action, page.url).href);
 
-  if (action.origin !== new URL(LOGIN_URL).origin)
+  if (action.origin !== new URL(loginPage).origin)
     throw new InfoMentorError(
       'UNEXPECTED_PAGE',
       'InfoMentor changed its password form destination. Login stopped.',
@@ -84,7 +85,7 @@ export async function authenticate(
     if (
       relay.method !== 'post' ||
       !relay.fields.has('oauth_token') ||
-      destination.origin !== new URL(LOGIN_URL).origin
+      destination.origin !== new URL(loginPage).origin
     )
       throw new InfoMentorError(
         'UNEXPECTED_PAGE',

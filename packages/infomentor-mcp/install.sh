@@ -4,7 +4,7 @@ set -eu
 
 # Do not execute a partial script when invoked through curl | sh.
 main() {
-  version=${INFOMENTOR_VERSION:-0.9.5}
+  version=${INFOMENTOR_VERSION:-0.10.0-se.1}
   prefix=${INFOMENTOR_PREFIX:-${HOME:?Set HOME or INFOMENTOR_PREFIX}/.local}
   case "$version" in ''|*[!0-9A-Za-z.+-]*) echo 'Invalid INFOMENTOR_VERSION.' >&2; exit 1 ;; esac
   case "$prefix" in /*) ;; *) echo 'INFOMENTOR_PREFIX must be an absolute path.' >&2; exit 1 ;; esac
@@ -152,7 +152,7 @@ n$2/bin/infomentor-mcp-warp
   trap 'rm -rf "$temporary"; if [ -n "$staging" ]; then rm -rf "$staging"; fi; if [ -n "$command_tmp" ]; then rm -rf "$command_tmp"; fi' 0
   trap 'exit 1' 1 2 15
   archive="infomentor-mcp-$version-$platform-$arch.tar.gz"
-  release="https://github.com/olafurns7/family-mcp/releases/download/infomentor-mcp@$version"
+  release="https://github.com/jonatantreijs/family-mcp/releases/download/infomentor-mcp@$version"
   curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$release/$archive" -o "$temporary/$archive"
   curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$release/$archive.sha256" -o "$temporary/checksum"
   actual=$(cd "$temporary" && $checksum_tool "$archive")
@@ -271,7 +271,7 @@ n$2/bin/infomentor-mcp-warp
     fi
   fi
   printf 'Installed infomentor-mcp %s at %s/bin/infomentor-mcp\n' "$version" "$prefix"
-  printf 'Use that absolute path in your MCP client. Setup: https://github.com/olafurns7/family-mcp/tree/infomentor-mcp@%s/packages/infomentor-mcp#readme\n' "$version"
+  printf 'Use that absolute path in your MCP client. Setup: https://github.com/jonatantreijs/family-mcp/tree/infomentor-mcp@%s/packages/infomentor-mcp#readme\n' "$version"
   case ":${PATH:-}:" in *":$prefix/bin:"*) ;; *) printf 'For terminal use, add %s/bin to PATH.\n' "$prefix" ;; esac
 }
 

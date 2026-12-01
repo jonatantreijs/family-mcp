@@ -405,7 +405,7 @@ async function savedSession(value = 'synthetic') {
   return captureSession(jar);
 }
 
-test('private login and eleven MCP tools select children and read school data without changing read state', async () => {
+test('private login and fourteen MCP tools select children and read school data without changing read state', async () => {
   // The four setup tools are an opt-in; this test enables them to drive login and logout over MCP.
   const directory = await mkdtemp(join(tmpdir(), 'infomentor-http-'));
   const file = join(directory, 'private/session.json');
@@ -426,7 +426,7 @@ test('private login and eleven MCP tools select children and read school data wi
   try {
     for (const name of Object.keys(environment)) delete process.env[name];
 
-    // By default the server registers only the seven read and collection tools, and a missing
+    // By default the server registers only the ten read and collection tools, and a missing
     // session points the user at the CLI.
     const readOnlyServer = await serveStdio({ sessionFile: file, fetch: routes.fetch });
     const readOnlyClient = new Client({ name: 'default-test', version: '1.0.0' });
@@ -437,8 +437,11 @@ test('private login and eleven MCP tools select children and read school data wi
         (await readOnlyClient.listTools()).tools.map((tool) => tool.name).toSorted(),
         [
           'infomentor_collect_updates',
+          'infomentor_get_calendar',
+          'infomentor_get_learnlog',
           'infomentor_get_message',
           'infomentor_get_messages',
+          'infomentor_get_news',
           'infomentor_get_notifications',
           'infomentor_get_overview',
           'infomentor_select_child',
@@ -486,7 +489,7 @@ test('private login and eleven MCP tools select children and read school data wi
     server = await serveStdio({ sessionFile: file, allowSetupTools: true, fetch: routes.fetch });
     await client.connect(server.transport);
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, 11);
+    assert.equal(tools.length, 14);
     assert.ok(tools.every((tool) => tool.outputSchema));
     assert.ok(!tools.some((tool) => tool.name.includes('browser')));
     const loginTool = tools.find((tool) => tool.name === 'infomentor_login');
