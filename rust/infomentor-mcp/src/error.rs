@@ -326,6 +326,7 @@ mod tests {
             LOGIN_REQUIRED.safe().unwrap(),
             "Invalid InfoMentor URL.",
             "Only HTTPS hosts under infomentor.is are supported.",
+            "Only HTTPS hosts under infomentor.se are supported.",
             "InfoMentor requested a pause. Wait before retrying.",
             "InfoMentor request timed out.",
             "InfoMentor request failed. Check the network.",

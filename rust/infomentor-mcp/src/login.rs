@@ -14,7 +14,7 @@ use crate::http::Http;
 use crate::jar::Jar;
 use crate::js;
 use crate::session::{
-    LOGIN_URL, SavedSession, capture, origin, read_session, session_path, trusted_url,
+    SavedSession, capture, origin, read_session, region, session_path, trusted_url,
 };
 use crate::signal::Signal;
 use crate::store::{
@@ -105,16 +105,29 @@ fn trusted_join(base: &url::Url, relative: &str) -> Result<url::Url> {
     trusted_url(joined.as_str())
 }
 
+/// Swedish InfoMentor has no password form: accounts sign in with BankID through the
+/// municipality, which only a browser can do.
+const NO_PASSWORD_LOGIN: Fail = Fail::config(
+    "Swedish InfoMentor signs in with BankID, not a password. Run infomentor-mcp login on a computer with Chrome to sign in in a browser window.",
+);
+
+fn login_url() -> Result<&'static str> {
+    region().login_url().ok_or(NO_PASSWORD_LOGIN)
+}
+
 fn login_origin() -> String {
-    url::Url::parse(LOGIN_URL)
+    login_url()
+        .ok()
+        .and_then(|url| url::Url::parse(url).ok())
         .map(|url| origin(&url))
         .unwrap_or_default()
 }
 
 /// `authenticate`: one credential submission, then the observed hidden-form relay.
 pub fn authenticate(http: &mut Http, credentials: Credentials, signal: &Signal) -> Result<()> {
+    let login_url = login_url()?;
     let page = http
-        .request(LOGIN_URL, None, signal, LOGIN_URL)
+        .request(login_url, None, signal, login_url)
         .map_err(|fail| fail.at_login_step(LoginStep::LoginPage))?;
     let form = html::parse_forms(&page.text)
         .into_iter()
@@ -326,6 +339,33 @@ pub fn import_session(
     signal: &Signal,
     allow_account_change: bool,
 ) -> Result<()> {
+    import_with(
+        net,
+        options,
+        || read_session(&resolve(file)?),
+        signal,
+        allow_account_change,
+    )
+}
+
+/// Verify and save a session captured by a browser sign-in, exactly as an imported file is.
+pub fn import_captured(
+    net: &Net,
+    options: &Options,
+    captured: SavedSession,
+    signal: &Signal,
+    allow_account_change: bool,
+) -> Result<()> {
+    import_with(net, options, || Ok(captured), signal, allow_account_change)
+}
+
+fn import_with(
+    net: &Net,
+    options: &Options,
+    load: impl FnOnce() -> Result<SavedSession>,
+    signal: &Signal,
+    allow_account_change: bool,
+) -> Result<()> {
     signal.check()?;
     let legacy = session_path(options.session_file.as_deref())?;
     let bridge = signal.store_cancel(&net.handle);
@@ -335,7 +375,7 @@ pub fn import_session(
         options.keys.clone(),
         &bridge.cancel,
         |store, record| {
-            let imported = read_session(&resolve(file)?)?;
+            let imported = load()?;
             let previous = prepare_change(store, record, &legacy)?;
             let mut http = http_from_session(&imported, net);
             http.require_authentication(signal)?;

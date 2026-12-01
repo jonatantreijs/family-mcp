@@ -31,6 +31,49 @@ The sign-in is stored there too, for automatic renewal, so you can then delete
 the credentials file. Upgrading from 0.8.0 or earlier? Run
 `infomentor-mcp auth migrate` once (see [Where secrets live](#where-secrets-live)).
 
+## Sweden (BankID)
+
+This fork also supports Swedish InfoMentor (`hub.infomentor.se`). Set
+`INFOMENTOR_REGION=se` for both the login command and the MCP server.
+
+Swedish parents sign in with BankID through their municipality, so there is no
+password login. `login` instead opens a temporary Chrome window (Chrome,
+Chromium, Brave or Edge; override with `INFOMENTOR_BROWSER`). Choose your
+municipality, sign in with BankID, and the window closes by itself once the
+parent app shows. Only `infomentor.se` cookies leave the browser; they are
+verified against InfoMentor and saved in the same encrypted store as an
+Icelandic session.
+
+Build from source (macOS or Linux, Rust from `rust/rust-toolchain.toml`):
+
+```sh
+cd rust && cargo build --release -p infomentor-mcp
+cp target/release/infomentor-mcp ~/.local/bin/
+```
+
+Sign in, then connect the server:
+
+```sh
+INFOMENTOR_REGION=se infomentor-mcp login
+INFOMENTOR_REGION=se infomentor-mcp status
+claude mcp add infomentor -e INFOMENTOR_REGION=se -- /absolute/path/to/.local/bin/infomentor-mcp serve
+```
+
+For Claude Desktop, add `"env": {"INFOMENTOR_REGION": "se"}` to the server
+entry in `claude_desktop_config.json`.
+
+Limits in Sweden:
+
+- No automatic renewal. When the session expires, tools report that sign-in is
+  required; run `INFOMENTOR_REGION=se infomentor-mcp login` again.
+- `login --import FILE` also works, with a session file whose cookies are on
+  `infomentor.se`.
+- The Swedish parent app answers the same endpoints as the Icelandic one
+  (`/authentication/authentication/isauthenticated/`, timetable, messages,
+  notifications), but its pages have not been verified against a live Swedish
+  account by this fork. If `status` signs in but tools report an unexpected
+  page, the Swedish page layout differs and the parser needs adjusting.
+
 ## Install and connect
 
 The installer verifies the archive checksum and executable version, then installs

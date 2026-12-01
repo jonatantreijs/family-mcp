@@ -16,7 +16,7 @@ use crate::error::{Code, Fail, Result};
 use crate::http::Parent;
 use crate::input::CollectRequest;
 use crate::js;
-use crate::session::PARENT_URL;
+use crate::session::parent_url;
 use crate::shapes::{self, Feed, MessagesPage};
 use crate::signal::Signal;
 
@@ -267,7 +267,7 @@ fn checked(parent: Parent) -> Result<Parent> {
 }
 
 fn account_hash(parent: &Parent) -> String {
-    js::sha256_hex(&json!([PARENT_URL, parent.account_id]).to_string())
+    js::sha256_hex(&json!([parent_url(), parent.account_id]).to_string())
 }
 
 fn child_list(parent: &Parent) -> String {

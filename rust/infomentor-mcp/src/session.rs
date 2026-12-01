@@ -13,15 +13,85 @@ use crate::js;
 use crate::shapes::{self, S};
 use crate::store::SESSION_MAX_BYTES;
 
-pub const LOGIN_URL: &str = "https://im1.infomentor.is/production/mentor/";
+/// Which national InfoMentor installation this server talks to. Iceland is the default; Sweden is
+/// chosen with `INFOMENTOR_REGION=se`. The region decides the parent-app URL, the password-login
+/// page (Iceland only) and the one domain every request, redirect and cookie must stay under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Region {
+    Iceland,
+    Sweden,
+}
 
-pub const PARENT_URL: &str = "https://minn.infomentor.is/";
+impl Region {
+    /// `INFOMENTOR_REGION`: `is` (default) or `se`, case-insensitive. Anything else is a
+    /// configuration error rather than a silent fallback to Iceland.
+    pub fn from_env() -> Result<Self> {
+        match std::env::var("INFOMENTOR_REGION") {
+            Err(_) => Ok(Self::Iceland),
+            Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+                "" | "is" | "iceland" => Ok(Self::Iceland),
+                "se" | "sweden" => Ok(Self::Sweden),
+                _ => Err(Fail::config("INFOMENTOR_REGION must be is or se.")),
+            },
+        }
+    }
+
+    /// The parent app every read goes to.
+    pub const fn parent_url(self) -> &'static str {
+        match self {
+            Self::Iceland => "https://minn.infomentor.is/",
+            Self::Sweden => "https://hub.infomentor.se/",
+        }
+    }
+
+    /// The direct password-login page. Swedish accounts sign in through the municipality's
+    /// e-legitimation (BankID) instead, so only a browser login works there.
+    pub const fn login_url(self) -> Option<&'static str> {
+        match self {
+            Self::Iceland => Some("https://im1.infomentor.is/production/mentor/"),
+            Self::Sweden => None,
+        }
+    }
+
+    pub const fn unsupported_host_message(self) -> &'static str {
+        match self {
+            Self::Iceland => "Only HTTPS hosts under infomentor.is are supported.",
+            Self::Sweden => "Only HTTPS hosts under infomentor.se are supported.",
+        }
+    }
+}
+
+static REGION: std::sync::OnceLock<Region> = std::sync::OnceLock::new();
+
+/// The process's region. An invalid `INFOMENTOR_REGION` is reported by `check_region` at
+/// startup; here it falls back to Iceland only so that no code path can panic.
+pub fn region() -> Region {
+    *REGION.get_or_init(|| Region::from_env().unwrap_or(Region::Iceland))
+}
+
+/// Validate `INFOMENTOR_REGION` once, before any command runs.
+pub fn check_region() -> Result<Region> {
+    let region = Region::from_env()?;
+    Ok(*REGION.get_or_init(|| region))
+}
+
+/// The parent app of the configured region.
+pub fn parent_url() -> &'static str {
+    region().parent_url()
+}
 
 /// A persisted rate-limit pause is honoured for at most this long, whatever the file says.
 pub const MAX_RATE_LIMIT_MS: f64 = 3_600_000.0;
 
+/// Both national InfoMentor domains are trusted whatever the region: the region only picks which
+/// parent app and login page the server uses.
 fn is_infomentor_host(host: &str) -> bool {
-    host == "infomentor.is" || host.ends_with(".infomentor.is")
+    ["infomentor.is", "infomentor.se"].iter().any(|domain| {
+        host == *domain
+            || host
+                .strip_suffix(domain)
+                .is_some_and(|rest| rest.ends_with('.'))
+    })
 }
 
 /// `trustedUrl`: an HTTPS URL on an InfoMentor host, without a port or user info.
@@ -34,9 +104,7 @@ pub fn trusted_url(value: &str) -> Result<Url> {
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err(Fail::config(
-            "Only HTTPS hosts under infomentor.is are supported.",
-        ));
+        return Err(Fail::config(region().unsupported_host_message()));
     }
     Ok(url)
 }

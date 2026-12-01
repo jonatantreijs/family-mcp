@@ -1,5 +1,6 @@
 //! infomentor-mcp: the command line of packages/infomentor-mcp/src/cli.ts.
 
+mod browser;
 mod client;
 mod collection;
 mod error;
@@ -24,7 +25,7 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use crate::client::{Client, Options};
 use crate::error::{Fail, Result};
-use crate::session::session_path;
+use crate::session::{Region, check_region, session_path};
 use crate::signal::{Controller, Signal};
 use crate::store::MigrateResult;
 use crate::upstream::Net;
@@ -58,7 +59,11 @@ Options:
   -v, --version      Show version
 
 Environment: INFOMENTOR_SESSION_PATH, INFOMENTOR_CREDENTIALS_FILE,
-             INFOMENTOR_USERNAME (kennitala or username), INFOMENTOR_PASSWORD
+             INFOMENTOR_USERNAME (kennitala or username), INFOMENTOR_PASSWORD,
+             INFOMENTOR_REGION (is, the default, or se), INFOMENTOR_BROWSER
+
+Sweden (INFOMENTOR_REGION=se): login opens a Chrome window where you sign in with
+BankID through your municipality; there is no password login and no automatic renewal.
 
 The session and the stored sign-in are saved encrypted, with the key in a separate private
 file: ~/Library/Application Support/family-mcp on macOS; ~/.config/infomentor-mcp with the key
@@ -334,6 +339,49 @@ fn command(name: &str, args: &Args, options: &Options, net: &Net, signal: &Signa
     }
 }
 
+/// Swedish `login`: BankID in a temporary browser window, then the captured cookies are verified
+/// and saved exactly as `login --import` does. SIGINT and SIGTERM cancel the browser wait.
+async fn sign_in_in_browser(args: &Args, options: Options) -> Result<()> {
+    use browser_login::{Cancellation, Signals};
+
+    let seconds = parse_timeout(args.timeout.as_deref())?;
+    let signals =
+        Arc::new(Signals::install(Cancellation::InterruptOrTerminate).map_err(|_| Fail::Unknown)?);
+    let browser = std::env::var_os("INFOMENTOR_BROWSER")
+        .map(|path| path.to_string_lossy().into_owned())
+        .filter(|path| !path.is_empty());
+    let watching = signals.clone();
+    let captured = tokio::task::spawn_blocking(move || {
+        browser::login_in_browser(
+            &watching,
+            browser.as_deref(),
+            std::time::Duration::from_secs_f64(seconds),
+        )
+    })
+    .await
+    .unwrap_or(Err(Fail::Unknown));
+    signals.stop();
+    let captured = captured?;
+    let net = Net::new().ok_or(Fail::Unknown)?;
+    let allow_account_change = args.allow_account_change;
+    tokio::task::spawn_blocking(move || {
+        login::import_captured(
+            &net,
+            &options,
+            captured,
+            &Signal::default(),
+            allow_account_change,
+        )
+    })
+    .await
+    .unwrap_or(Err(Fail::Unknown))?;
+    eprintln!("Signed in with BankID. Session verified and saved in the encrypted store.");
+    eprintln!(
+        "Swedish sessions cannot renew themselves; run infomentor-mcp login again when InfoMentor asks you to sign in."
+    );
+    Ok(())
+}
+
 async fn main_async() -> Result<ExitCode> {
     let raw: Vec<String> = std::env::args_os()
         .skip(1)
@@ -365,6 +413,8 @@ async fn main_async() -> Result<ExitCode> {
     // A test build refuses to start without a local fake upstream.
     #[cfg(feature = "test-origin")]
     upstream::test_origin();
+
+    let region = check_region()?;
 
     // The store is checked before anything serves or touches it; help and version never do.
     if !tokio::task::spawn_blocking(store::check_store_at_startup)
@@ -415,6 +465,17 @@ async fn main_async() -> Result<ExitCode> {
         return logout(options(&args)?).await.map(|()| ExitCode::SUCCESS);
     }
     let options = options(&args)?;
+
+    if name == "login" && region == Region::Sweden && !given(&args.import) {
+        if given(&args.credentials) {
+            return Err(Fail::config(
+                "Swedish InfoMentor signs in with BankID, not a password. Run infomentor-mcp login without --credentials.",
+            ));
+        }
+        return sign_in_in_browser(&args, options)
+            .await
+            .map(|()| ExitCode::SUCCESS);
+    }
     let net = Net::new().ok_or(Fail::Unknown)?;
     // Migrate takes no signal either, so its first SIGINT or SIGTERM changes nothing.
     let signal = cancel_on_signals()?;

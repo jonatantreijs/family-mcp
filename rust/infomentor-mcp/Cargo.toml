@@ -2,7 +2,7 @@
 name = "infomentor-mcp"
 # Kept equal to packages/infomentor-mcp/package.json; a test compares them.
 version = "0.9.5"
-description = "Local MCP server for Icelandic InfoMentor parent accounts with direct HTTP login"
+description = "Local MCP server for Icelandic and Swedish InfoMentor parent accounts"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -20,6 +20,8 @@ test-origin = []
 # SHA-256 for collection fingerprints, as node:crypto computes them; the same crate and features
 # rustls already builds.
 aws-lc-rs = { version = "=1.18.1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+# Swedish BankID sign-in in a temporary browser window (INFOMENTOR_REGION=se).
+browser-login = { path = "../browser-login" }
 family-store = { path = "../family-store" }
 # Collection cursors, as crypto.randomUUID.
 getrandom = "=0.4.3"

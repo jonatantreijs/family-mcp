@@ -844,6 +844,7 @@ name = "infomentor-mcp"
 version = "0.9.5"
 dependencies = [
  "aws-lc-rs",
+ "browser-login",
  "family-store",
  "getrandom 0.4.3",
  "html5gum",

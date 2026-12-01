@@ -17,7 +17,7 @@ use crate::error::{CANCELLED, Code, Fail, LOGIN_REQUIRED, Result};
 use crate::html;
 use crate::jar::Jar;
 use crate::js;
-use crate::session::{MAX_RATE_LIMIT_MS, PARENT_URL, origin, trusted_url};
+use crate::session::{MAX_RATE_LIMIT_MS, origin, parent_url, trusted_url};
 use crate::shapes;
 use crate::signal::Signal;
 use crate::upstream::Net;
@@ -149,7 +149,7 @@ fn login_path(path: &str, anchored: bool) -> bool {
 
 /// `requireSchoolPage`: a page from the parent site that is not its sign-in page.
 fn require_school_page(page: &Page) -> Result<()> {
-    let parent = Url::parse(PARENT_URL).map_err(|_| Fail::Unknown)?;
+    let parent = Url::parse(parent_url()).map_err(|_| Fail::Unknown)?;
 
     if origin(&page.url) != origin(&parent) || login_path(page.url.path(), true) {
         return Err(LOGIN_REQUIRED);
@@ -416,10 +416,13 @@ impl Http {
     /// `isAuthenticated`: InfoMentor's own check, an empty form post.
     pub fn is_authenticated(&mut self, signal: &Signal) -> Result<bool> {
         let page = self.request(
-            &format!("{PARENT_URL}authentication/authentication/isauthenticated/"),
+            &format!(
+                "{}authentication/authentication/isauthenticated/",
+                parent_url()
+            ),
             Some(&[]),
             signal,
-            PARENT_URL,
+            parent_url(),
         )?;
         let answer = js::trim(&page.text);
 
@@ -459,10 +462,10 @@ impl Http {
             .map(|(name, value)| ((*name).to_owned(), value.clone()))
             .collect();
         let page = self.request(
-            &format!("{PARENT_URL}{path}"),
+            &format!("{}{path}", parent_url()),
             Some(&fields),
             signal,
-            PARENT_URL,
+            parent_url(),
         )?;
         require_school_page(&page)?;
         js::parse(&page.text)
@@ -476,7 +479,7 @@ impl Http {
 
     /// `readParent(signal, childId)`: the parent page, after selecting `child_id` when given.
     pub fn read_parent(&mut self, signal: &Signal, child_id: Option<&str>) -> Result<Parent> {
-        let page = self.request(PARENT_URL, None, signal, PARENT_URL)?;
+        let page = self.request(parent_url(), None, signal, parent_url())?;
         require_school_page(&page).map_err(|fail| fail.with_http_status(page.status))?;
         let mut parent =
             parse_parent(&page.text).map_err(|fail| fail.with_http_status(page.status))?;
@@ -500,7 +503,7 @@ impl Http {
                         "InfoMentor did not provide a child switch link.",
                     ))?;
                 // `new URL(link, PARENT_URL)` throwing is not an InfoMentorError.
-                let url = Url::parse(PARENT_URL)
+                let url = Url::parse(parent_url())
                     .and_then(|base| base.join(link))
                     .map_err(|_| Fail::Unknown)?;
                 let url = trusted_url(url.as_str())?;
@@ -525,7 +528,7 @@ impl Http {
                     ));
                 }
                 let switched = self
-                    .request(url.as_str(), None, signal, PARENT_URL)
+                    .request(url.as_str(), None, signal, parent_url())
                     .and_then(|_| self.read_parent(signal, None));
                 parent = switched.map_err(|fail| {
                     fail.rewrap(
