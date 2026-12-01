@@ -17,8 +17,12 @@ use crate::session::{SavedSession, capture};
 
 const HUB_HOST: &str = "hub.infomentor.se";
 
-/// InfoMentor's forms-authentication cookie; present and non-empty only once signed in.
-const AUTH_COOKIE: &str = ".ASPXAUTH";
+const SSO_HOST: &str = "sso.infomentor.se";
+
+/// Swedish Hub sets no `.ASPXAUTH` cookie. Sign-in leaves the SSO session cookie on
+/// `sso.infomentor.se` and Hub's own `IMHome` cookie, set by its login callback.
+const SSO_COOKIE: &str = "InfomentorSSO";
+const HUB_COOKIE: &str = "IMHome";
 
 struct Hub;
 
@@ -46,11 +50,15 @@ impl Site for Hub {
     }
 
     fn cookie_urls(&self) -> Value {
-        serde_json::json!(["https://hub.infomentor.se/", "https://infomentor.se/"])
+        serde_json::json!([
+            "https://hub.infomentor.se/",
+            "https://infomentor.se/",
+            "https://sso.infomentor.se/"
+        ])
     }
 
     /// The browser also holds the municipality's and BankID's cookies; only infomentor.se cookies
-    /// leave it, and only once the authentication cookie is set.
+    /// leave it, and only once both the SSO and the Hub sign-in cookies are set.
     fn session(&self, result: &Value) -> Option<SavedSession> {
         let cookies = result.get("cookies")?.as_array()?;
         let kept: Vec<&Value> = cookies
@@ -66,9 +74,16 @@ impl Site for Hub {
                         .is_some_and(|value| !value.is_empty())
             })
             .collect();
-        let signed_in = kept
-            .iter()
-            .any(|cookie| cookie.get("name").and_then(Value::as_str) == Some(AUTH_COOKIE));
+        let has = |name: &str, host: &str| {
+            kept.iter().any(|cookie| {
+                cookie.get("name").and_then(Value::as_str) == Some(name)
+                    && cookie
+                        .get("domain")
+                        .and_then(Value::as_str)
+                        .is_some_and(|domain| domain.strip_prefix('.').unwrap_or(domain) == host)
+            })
+        };
+        let signed_in = has(SSO_COOKIE, SSO_HOST) && has(HUB_COOKIE, HUB_HOST);
 
         if !signed_in {
             return None;
@@ -193,31 +208,48 @@ mod tests {
     }
 
     #[test]
-    fn sessions_need_the_authentication_cookie_and_keep_only_infomentor_cookies() {
+    fn sessions_need_the_sso_and_hub_cookies_and_keep_only_infomentor_cookies() {
         let future = js::now_ms() / 1000.0 + 3600.0;
-        let signed_out = json!({"cookies": [
-            {"name": "ASP.NET_SessionId", "value": "s", "domain": "hub.infomentor.se", "path": "/", "session": true},
-        ]});
-        assert!(Hub.session(&signed_out).is_none());
+        let sso = json!({"name": "InfomentorSSO", "value": "s", "domain": "sso.infomentor.se", "path": "/", "secure": true, "httpOnly": true, "session": true});
+        let hub = json!({"name": "IMHome", "value": "h", "domain": "hub.infomentor.se", "path": "/", "expires": future, "secure": true, "httpOnly": true});
+        let session_id = json!({"name": "ASP.NET_SessionId", "value": "i", "domain": "hub.infomentor.se", "path": "/", "session": true});
+        let empty_sso = json!({"name": "InfomentorSSO", "value": "", "domain": "sso.infomentor.se", "path": "/", "session": true});
+        let foreign_hub = json!({"name": "IMHome", "value": "h", "domain": "infomentor.se", "path": "/", "session": true});
 
-        let empty_auth = json!({"cookies": [
-            {"name": ".ASPXAUTH", "value": "", "domain": "hub.infomentor.se", "path": "/", "session": true},
-        ]});
-        assert!(Hub.session(&empty_auth).is_none());
+        for incomplete in [
+            json!({"cookies": [session_id.clone()]}),
+            json!({"cookies": [hub.clone(), session_id.clone()]}),
+            json!({"cookies": [sso.clone(), session_id.clone()]}),
+            json!({"cookies": [empty_sso, hub.clone()]}),
+            json!({"cookies": [sso.clone(), foreign_hub]}),
+        ] {
+            assert!(Hub.session(&incomplete).is_none(), "{incomplete}");
+        }
 
         let signed_in = json!({"cookies": [
-            {"name": ".ASPXAUTH", "value": "a", "domain": "hub.infomentor.se", "path": "/", "secure": true, "httpOnly": true, "session": true},
-            {"name": "IMHome", "value": "h", "domain": ".infomentor.se", "path": "/", "expires": future, "secure": true, "sameSite": "Lax"},
+            sso,
+            hub,
+            session_id,
+            {"name": "Im1_Ck_LastUsedIdp", "value": "l", "domain": "infomentor.se", "path": "/", "expires": future, "sameSite": "Lax"},
             {"name": "bankid", "value": "x", "domain": "idp.kommun.se", "path": "/", "session": true},
             {"name": "evil", "value": "x", "domain": "infomentor.se.evil", "path": "/", "session": true},
         ]});
         let session = Hub.session(&signed_in).expect("signed in");
-        let keys: Vec<&str> = session
+        let mut keys: Vec<&str> = session
             .cookies
             .iter()
             .filter_map(|cookie| cookie.get("key").and_then(Value::as_str))
             .collect();
-        assert_eq!(keys, [".ASPXAUTH", "IMHome"]);
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "ASP.NET_SessionId",
+                "IMHome",
+                "Im1_Ck_LastUsedIdp",
+                "InfomentorSSO"
+            ]
+        );
     }
 
     #[test]
