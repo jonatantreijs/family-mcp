@@ -147,6 +147,24 @@ fn login_path(path: &str, anchored: bool) -> bool {
     })
 }
 
+/// A child switch link on the parent app at `parent`:
+/// `/^\/Account\/PupilSwitcher\/SwitchPupil\/\d+$/i`, with no query or fragment.
+fn is_switch_link(url: &Url, parent: &str) -> bool {
+    const SWITCH: &str = "/account/pupilswitcher/switchpupil/";
+    let path = url.path();
+    let switch = path.get(..SWITCH.len()).is_some_and(|start| {
+        start.eq_ignore_ascii_case(SWITCH)
+            && path.len() > SWITCH.len()
+            && path[SWITCH.len()..].bytes().all(|b| b.is_ascii_digit())
+    });
+    let parent = Url::parse(parent).map(|parent| origin(&parent));
+
+    parent.is_ok_and(|parent| origin(url) == parent)
+        && switch
+        && url.query().is_none_or(str::is_empty)
+        && url.fragment().is_none_or(str::is_empty)
+}
+
 /// `requireSchoolPage`: a page from the parent site that is not its sign-in page.
 fn require_school_page(page: &Page) -> Result<()> {
     let parent = Url::parse(parent_url()).map_err(|_| Fail::Unknown)?;
@@ -448,15 +466,14 @@ impl Http {
         }
     }
 
-    /// `readAppData`: InfoMentor's read endpoints use form posts, including paging and search.
-    /// `shape` is the schema; `None` is a parse failure.
-    pub fn read_app_data<T>(
+    /// A form post to a parent-app endpoint, returning the body of a school page. Some endpoints
+    /// answer an empty body for an item the selected child cannot see.
+    pub fn post_app(
         &mut self,
         path: &str,
         fields: &[(&str, String)],
         signal: &Signal,
-        shape: impl FnOnce(&Value) -> Option<T>,
-    ) -> Result<T> {
+    ) -> Result<String> {
         let fields: Vec<(String, String)> = fields
             .iter()
             .map(|(name, value)| ((*name).to_owned(), value.clone()))
@@ -468,13 +485,23 @@ impl Http {
             parent_url(),
         )?;
         require_school_page(&page)?;
-        js::parse(&page.text)
-            .as_ref()
-            .and_then(shape)
-            .ok_or(Fail::new(
-                Code::UnexpectedPage,
-                "InfoMentor school data is unavailable or its format has changed.",
-            ))
+        Ok(page.text)
+    }
+
+    /// `readAppData`: InfoMentor's read endpoints use form posts, including paging and search.
+    /// `shape` is the schema; `None` is a parse failure.
+    pub fn read_app_data<T>(
+        &mut self,
+        path: &str,
+        fields: &[(&str, String)],
+        signal: &Signal,
+        shape: impl FnOnce(&Value) -> Option<T>,
+    ) -> Result<T> {
+        let text = self.post_app(path, fields, signal)?;
+        js::parse(&text).as_ref().and_then(shape).ok_or(Fail::new(
+            Code::UnexpectedPage,
+            "InfoMentor school data is unavailable or its format has changed.",
+        ))
     }
 
     /// `readParent(signal, childId)`: the parent page, after selecting `child_id` when given.
@@ -507,21 +534,8 @@ impl Http {
                     .and_then(|base| base.join(link))
                     .map_err(|_| Fail::Unknown)?;
                 let url = trusted_url(url.as_str())?;
-                // `/^\/Account\/PupilSwitcher\/SwitchPupil\/\d+$/i`.
-                const SWITCH: &str = "/account/pupilswitcher/switchpupil/";
-                let switch = url.path().get(..SWITCH.len()).is_some_and(|start| {
-                    start.eq_ignore_ascii_case(SWITCH)
-                        && url.path().len() > SWITCH.len()
-                        && url.path()[SWITCH.len()..]
-                            .bytes()
-                            .all(|b| b.is_ascii_digit())
-                });
 
-                if origin(&url) != "https://minn.infomentor.is"
-                    || !switch
-                    || url.query().is_some_and(|query| !query.is_empty())
-                    || url.fragment().is_some_and(|fragment| !fragment.is_empty())
-                {
+                if !is_switch_link(&url, parent_url()) {
                     return Err(Fail::new(
                         Code::UnexpectedPage,
                         "InfoMentor returned an unsupported child switch link.",
@@ -556,6 +570,30 @@ impl Http {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switch_links_stay_on_the_regions_parent_app() {
+        let link = |value: &str| Url::parse(value).unwrap();
+        let iceland = "https://minn.infomentor.is/";
+        let sweden = "https://hub.infomentor.se/";
+        let swedish = link("https://hub.infomentor.se/Account/PupilSwitcher/SwitchPupil/123");
+
+        assert!(is_switch_link(&swedish, sweden));
+        assert!(!is_switch_link(&swedish, iceland));
+        assert!(is_switch_link(
+            &link("https://minn.infomentor.is/account/pupilswitcher/switchpupil/9"),
+            iceland
+        ));
+        for value in [
+            "https://hub.infomentor.se/Account/PupilSwitcher/SwitchPupil/",
+            "https://hub.infomentor.se/Account/PupilSwitcher/SwitchPupil/12a",
+            "https://hub.infomentor.se/Account/PupilSwitcher/SwitchPupil/1?x=1",
+            "https://hub.infomentor.se/Account/PupilSwitcher/SwitchPupil/1#x",
+            "https://sso.infomentor.se/Account/PupilSwitcher/SwitchPupil/1",
+        ] {
+            assert!(!is_switch_link(&link(value), sweden), "{value}");
+        }
+    }
 
     #[test]
     fn challenge_and_login_pages_are_recognized() {

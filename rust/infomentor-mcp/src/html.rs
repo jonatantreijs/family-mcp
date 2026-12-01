@@ -367,6 +367,101 @@ fn parse(html: &str, handler: &mut dyn Handler) {
     }
 }
 
+/// Text that InfoMentor sends HTML-escaped although it is meant as plain text (message subjects
+/// and plain-text bodies): entities are decoded, any markup is dropped, line breaks are kept.
+pub fn decode_text(text: &str) -> String {
+    if !text.contains(['&', '<']) {
+        return text.to_owned();
+    }
+    struct Decoded(String);
+    impl Handler for Decoded {
+        fn open(&mut self, name: &str, _attributes: &[(String, String)]) {
+            if name == "br" {
+                self.0.push('\n');
+            }
+        }
+        fn text(&mut self, text: &str) {
+            self.0.push_str(text);
+        }
+    }
+    let mut decoded = Decoded(String::new());
+    parse(text, &mut decoded);
+    decoded.0
+}
+
+/// The readable text of school-authored HTML (calendar events, news): block elements and `<br>`
+/// become line breaks, `<li>` a bullet, scripts and styles are dropped, runs of blank lines and
+/// spaces collapse. Entities are decoded by the tokenizer; nothing is evaluated.
+pub fn plain_text(html: &str) -> String {
+    const BLOCKS: &[&str] = &[
+        "p",
+        "div",
+        "br",
+        "li",
+        "ul",
+        "ol",
+        "tr",
+        "table",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "blockquote",
+        "section",
+        "article",
+        "header",
+        "footer",
+    ];
+    #[derive(Default)]
+    struct Text {
+        out: String,
+        hidden: usize,
+    }
+    impl Handler for Text {
+        fn open(&mut self, name: &str, _attributes: &[(String, String)]) {
+            match name {
+                "script" | "style" | "head" | "title" => self.hidden += 1,
+                "li" => self.out.push_str("\n• "),
+                _ if BLOCKS.contains(&name) => self.out.push('\n'),
+                _ => {}
+            }
+        }
+        fn close(&mut self, name: &str) {
+            match name {
+                "script" | "style" | "head" | "title" => {
+                    self.hidden = self.hidden.saturating_sub(1);
+                }
+                "br" | "li" => {}
+                _ if BLOCKS.contains(&name) => self.out.push('\n'),
+                _ => {}
+            }
+        }
+        fn text(&mut self, text: &str) {
+            if self.hidden == 0 {
+                self.out.push_str(text);
+            }
+        }
+    }
+    let mut text = Text::default();
+    parse(html, &mut text);
+    let mut lines: Vec<String> = Vec::new();
+
+    for line in text.out.replace('\u{a0}', " ").lines() {
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+
+        if line.is_empty() && lines.last().is_none_or(String::is_empty) {
+            continue;
+        }
+        lines.push(line);
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
 /// `Form`: `fields` keeps the hidden inputs in document order, as `URLSearchParams` does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Form {
@@ -524,6 +619,28 @@ pub fn parent_scripts(html: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoded_text_keeps_its_lines() {
+        assert_eq!(
+            decode_text("Skridskor åk 1 &amp; 2\r\n4/12:  12:50"),
+            "Skridskor åk 1 & 2\n4/12:  12:50"
+        );
+        assert_eq!(decode_text("a < b"), "a < b");
+        assert_eq!(decode_text("no entities"), "no entities");
+    }
+
+    #[test]
+    fn plain_text_keeps_lines_and_drops_markup() {
+        assert_eq!(
+            plain_text(
+                "<p>Hej!&nbsp;Ta med <b>skridskor</b> &amp; hj&auml;lm.</p><p><br></p><ul><li>Vatten</li><li>Matsäck</li></ul><script>x()</script><div>Mvh</div>"
+            ),
+            "Hej! Ta med skridskor & hjälm.\n\n• Vatten\n• Matsäck\n\nMvh"
+        );
+        assert_eq!(plain_text("plain"), "plain");
+        assert_eq!(plain_text(""), "");
+    }
 
     /// Page text is untrusted: one tag with very many attributes must not stall a call. The first
     /// of duplicate attributes still wins.
