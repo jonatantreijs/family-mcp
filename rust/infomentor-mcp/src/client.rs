@@ -14,12 +14,15 @@ use tokio::sync::{Mutex, watch};
 use crate::collection::{Source, collect_updates};
 use crate::error::{Code, Fail, Result};
 use crate::http::{Http, Parent};
-use crate::input::{CollectRequest, LoginRequest, MessagesRequest, NotificationsRequest};
+use crate::input::{
+    CalendarRequest, CollectRequest, LoginRequest, MessagesRequest, NotificationsRequest,
+};
 use crate::js;
 use crate::login::{
     self, create_authenticated_http, has_configured_credentials, resolve_credentials,
     session_from_http,
 };
+use crate::school::{self, child, each_child, merge_by_id};
 use crate::session::{SavedSession, session_path};
 use crate::shapes::{self, Feed, MessagesPage};
 use crate::signal::{Controller, Signal};
@@ -503,14 +506,41 @@ impl Client {
         signal: Signal,
     ) -> Result<Value> {
         self.read(signal, move |http, context| {
-            let page = messages_page(
-                http,
-                context.signal,
-                input.folder,
-                input.page,
-                input.page_size,
-                &input.search,
-            )?;
+            let read = |http: &mut Http| {
+                messages_page(
+                    http,
+                    context.signal,
+                    input.folder,
+                    input.page,
+                    input.page_size,
+                    &input.search,
+                )
+            };
+            let page = match input.all_children {
+                false => read(http)?,
+                // Each child sees a different set of messages; the pages are merged by id.
+                true => {
+                    let pages = each_child(http, context.signal, |http, _| read(http))?;
+                    let more = pages.iter().any(|(_, page)| page.more);
+                    let skipped = pages.iter().map(|(_, page)| page.skipped).sum();
+                    let mut items = merge_by_id(
+                        pages
+                            .into_iter()
+                            .map(|(pupil, page)| (pupil, page.items))
+                            .collect(),
+                    );
+                    items.sort_by(|a, b| {
+                        text(b, "timeSent")
+                            .cmp(text(a, "timeSent"))
+                            .then(b["id"].as_i64().cmp(&a["id"].as_i64()))
+                    });
+                    MessagesPage {
+                        items,
+                        skipped,
+                        more,
+                    }
+                }
+            };
             // The live endpoint reports page: 0 even when it correctly applies a requested page.
             Ok(json!({
                 "items": page.items,
@@ -527,8 +557,109 @@ impl Client {
 
     pub async fn message(self: &Arc<Self>, id: i64, signal: Signal) -> Result<Value> {
         self.read(signal, move |http, context| {
+            let signal = context.signal;
+            // InfoMentor answers an empty body for a message the selected child cannot see, so
+            // the other children are tried before giving up.
+            let mut found = school::message_if_visible(http, signal, id, shapes::message_detail)?;
+
+            if found.is_none() {
+                found = each_child(http, signal, |http, _| {
+                    school::message_if_visible(http, signal, id, shapes::message_detail)
+                })?
+                .into_iter()
+                .find_map(|(_, message)| message);
+            }
+            let message = found.ok_or(Fail::new(
+                Code::UnexpectedPage,
+                "No registered child can see this message. Use an ID from infomentor_get_messages.",
+            ))?;
             Ok(json!({
-                "message": message(http, context.signal, id)?,
+                "message": message,
+                "retrievedAt": js::iso_string(js::now_ms()),
+            }))
+        })
+        .await
+    }
+
+    pub async fn calendar(
+        self: &Arc<Self>,
+        input: CalendarRequest,
+        signal: Signal,
+    ) -> Result<Value> {
+        self.read(signal, move |http, context| {
+            let signal = context.signal;
+            let (start, end) = (input.start.clone(), input.end.clone());
+            let children = each_child(http, signal, |http, _| {
+                let timetable = match http.parent.as_ref().is_some_and(Parent::has_timetable) {
+                    true => timetable(http, signal)?
+                        .items
+                        .into_iter()
+                        .filter(|item| {
+                            let day = text(item, "start").get(..10).unwrap_or_default();
+                            day >= start.as_str() && day <= end.as_str()
+                        })
+                        .collect(),
+                    false => Vec::new(),
+                };
+                let (events, skipped) = school::calendar(http, signal, &start, &end)?;
+                Ok((timetable, events, skipped))
+            })?;
+            Ok(json!({
+                "startDate": input.start,
+                "endDate": input.end,
+                "children": children
+                    .iter()
+                    .map(|(pupil, (timetable, events, skipped))| {
+                        let mut fields = serde_json::Map::new();
+                        fields.insert("events".to_owned(), json!(events));
+                        fields.insert("timetable".to_owned(), json!(timetable));
+                        fields.insert("skipped".to_owned(), json!(skipped));
+                        child(pupil, fields)
+                    })
+                    .collect::<Vec<_>>(),
+                "retrievedAt": js::iso_string(js::now_ms()),
+            }))
+        })
+        .await
+    }
+
+    pub async fn news(self: &Arc<Self>, limit: i64, signal: Signal) -> Result<Value> {
+        self.read(signal, move |http, context| {
+            let mut skipped = 0;
+            let per_child = each_child(http, context.signal, |http, _| {
+                let (items, dropped) = school::news(http, context.signal)?;
+                skipped += dropped;
+                Ok(items)
+            })?;
+            let mut items = merge_by_id(per_child);
+            items.sort_by(|a, b| text(b, "publishedDate").cmp(text(a, "publishedDate")));
+            let more = items.len() > limit as usize;
+            items.truncate(limit as usize);
+            Ok(json!({
+                "items": items,
+                "more": more,
+                "skipped": skipped,
+                "retrievedAt": js::iso_string(js::now_ms()),
+            }))
+        })
+        .await
+    }
+
+    pub async fn learnlog(self: &Arc<Self>, signal: Signal) -> Result<Value> {
+        self.read(signal, move |http, context| {
+            let children = each_child(http, context.signal, |http, _| {
+                school::learnlog(http, context.signal)
+            })?;
+            Ok(json!({
+                "children": children
+                    .iter()
+                    .map(|(pupil, (entries, skipped))| {
+                        let mut fields = serde_json::Map::new();
+                        fields.insert("entries".to_owned(), json!(entries));
+                        fields.insert("skipped".to_owned(), json!(skipped));
+                        child(pupil, fields)
+                    })
+                    .collect::<Vec<_>>(),
                 "retrievedAt": js::iso_string(js::now_ms()),
             }))
         })

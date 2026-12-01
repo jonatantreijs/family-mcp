@@ -91,6 +91,18 @@ impl Server for InfoMentor {
                 let id = input::message(arguments)?;
                 client.message(id, signal).await
             }
+            "infomentor_get_calendar" => {
+                let request = input::calendar(arguments)?;
+                client.calendar(request, signal).await
+            }
+            "infomentor_get_news" => {
+                let limit = input::news(arguments)?;
+                client.news(limit, signal).await
+            }
+            "infomentor_get_learnlog" => {
+                input::empty(arguments)?;
+                client.learnlog(signal).await
+            }
             "infomentor_get_notifications" => {
                 let request = input::notifications(arguments)?;
                 client.notifications(request, signal).await
@@ -152,11 +164,14 @@ mod tests {
                 "infomentor_select_child",
                 "infomentor_get_messages",
                 "infomentor_get_message",
+                "infomentor_get_calendar",
+                "infomentor_get_news",
+                "infomentor_get_learnlog",
                 "infomentor_get_notifications",
                 "infomentor_collect_updates",
             ]
         );
-        assert_eq!(names(true).len(), 11);
+        assert_eq!(names(true).len(), 14);
         assert!(names(true).ends_with(&SETUP_TOOLS.map(String::from)));
     }
 }

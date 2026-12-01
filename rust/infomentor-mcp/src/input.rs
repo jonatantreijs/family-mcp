@@ -15,6 +15,14 @@ pub struct MessagesRequest {
     pub search: String,
     pub page: i64,
     pub page_size: i64,
+    pub all_children: bool,
+}
+
+/// `infomentor_get_calendar`: inclusive `YYYY-MM-DD` dates, at most 31 days.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalendarRequest {
+    pub start: String,
+    pub end: String,
 }
 
 /// `notificationsRequestSchema`, defaults applied.
@@ -151,7 +159,7 @@ pub fn select_child(arguments: &Map<String, Value>) -> Result<String, String> {
 pub fn messages(arguments: &Map<String, Value>) -> Result<MessagesRequest, String> {
     object(
         arguments,
-        &["folder", "search", "page", "pageSize"],
+        &["folder", "search", "page", "pageSize", "allChildren"],
         |parse, args| MessagesRequest {
             folder: optional(parse, args, "folder", |p, v| {
                 p.option(v, &["inbox", "sent"])
@@ -163,7 +171,75 @@ pub fn messages(arguments: &Map<String, Value>) -> Result<MessagesRequest, Strin
             page_size: parse
                 .at("pageSize")
                 .int_or(args.get("pageSize"), (1, 100), 20),
+            all_children: parse
+                .at("allChildren")
+                .boolean_or(args.get("allChildren"), false),
         },
+        |_| None,
+    )
+}
+
+/// Days since the epoch of a `YYYY-MM-DD` calendar date.
+fn day(text: &str) -> Option<i64> {
+    (text.len() == 10)
+        .then(|| crate::js::iso_datetime(&format!("{text}T00:00:00Z")))
+        .flatten()
+        .map(|ms| (ms / 86_400_000.0) as i64)
+}
+
+/// The calendar request: `startDate`, and `endDate` defaulting to six days later.
+pub fn calendar(arguments: &Map<String, Value>) -> Result<CalendarRequest, String> {
+    let request = object(
+        arguments,
+        &["startDate", "endDate"],
+        |parse, args| {
+            let mut date = |key: &str, required: bool| -> Option<(String, i64)> {
+                let value = args.get(key);
+                if value.is_none() && !required {
+                    return None;
+                }
+                let text = parse.at(key).string(value, (10, 10))?;
+                match day(&text) {
+                    Some(day) => Some((text, day)),
+                    None => {
+                        parse
+                            .at(key)
+                            .issue("Use a calendar date as YYYY-MM-DD.".to_owned(), true);
+                        None
+                    }
+                }
+            };
+            let start = date("startDate", true);
+            let end = date("endDate", false);
+            let (start, first) = start?;
+            let (end, last) = match end {
+                Some(end) => end,
+                None => {
+                    let last = first + 6;
+                    let iso = crate::js::iso_string(last as f64 * 86_400_000.0);
+                    (iso[..10].to_owned(), last)
+                }
+            };
+
+            if last < first || last - first > 30 {
+                parse.at("endDate").issue(
+                    "endDate must be on or after startDate and at most 30 days later.".to_owned(),
+                    true,
+                );
+            }
+            Some(CalendarRequest { start, end })
+        },
+        |_| None,
+    )?;
+    request.ok_or_else(|| "Invalid calendar dates.".to_owned())
+}
+
+/// The news request: how many items, newest first.
+pub fn news(arguments: &Map<String, Value>) -> Result<i64, String> {
+    object(
+        arguments,
+        &["limit"],
+        |parse, args| parse.at("limit").int_or(args.get("limit"), (1, 200), 20),
         |_| None,
     )
 }
@@ -380,8 +456,31 @@ mod tests {
                 search: String::new(),
                 page: 2,
                 page_size: 20,
+                all_children: false,
             })
         );
+        assert_eq!(
+            calendar(&args(json!({"startDate": "2026-12-28"}))),
+            Ok(CalendarRequest {
+                start: "2026-12-28".to_owned(),
+                end: "2027-01-03".to_owned(),
+            })
+        );
+        assert!(calendar(&args(json!({"startDate": "2026-02-30"}))).is_err());
+        assert!(
+            calendar(&args(
+                json!({"startDate": "2026-12-01", "endDate": "2026-11-30"})
+            ))
+            .is_err()
+        );
+        assert!(
+            calendar(&args(
+                json!({"startDate": "2026-12-01", "endDate": "2027-01-01"})
+            ))
+            .is_err()
+        );
+        assert!(calendar(&args(json!({}))).is_err());
+        assert_eq!(news(&args(json!({}))), Ok(20));
         assert_eq!(
             notifications(&args(json!({"includeCleared": true}))),
             Ok(NotificationsRequest {

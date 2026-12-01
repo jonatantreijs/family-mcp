@@ -10,6 +10,7 @@ mod input;
 mod jar;
 mod js;
 mod login;
+mod school;
 mod server;
 mod session;
 mod shapes;
