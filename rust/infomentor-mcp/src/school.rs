@@ -238,7 +238,7 @@ pub fn merge_by_id(per_child: Vec<(Pupil, Vec<Value>)>) -> Vec<Value> {
         for item in items {
             match merged.iter_mut().find(|known| known["id"] == item["id"]) {
                 Some(known) => {
-                    if let Some(ids) = known["childIds"].as_array_mut() {
+                    if let Some(ids) = known.get_mut("childIds").and_then(Value::as_array_mut) {
                         ids.push(json!(pupil.id));
                     }
                 }
@@ -297,7 +297,7 @@ pub fn fold_duplicates(items: Vec<Value>) -> Vec<Value> {
                     ids.push(item["id"].clone());
                 }
                 let seen = item["childIds"].as_array().cloned().unwrap_or_default();
-                if let Some(ids) = known["childIds"].as_array_mut() {
+                if let Some(ids) = known.get_mut("childIds").and_then(Value::as_array_mut) {
                     for id in seen {
                         if !ids.contains(&id) {
                             ids.push(id);
@@ -399,6 +399,7 @@ mod tests {
         assert_eq!(folded.len(), 2);
         assert_eq!(folded[0]["duplicateIds"], json!([10]));
         assert!(folded[1].get("duplicateIds").is_none());
+        assert!(folded[0].get("childIds").is_none());
 
         let decoded = decode_message(json!({
             "messageSubject": "Åk 1 &amp; 2", "sentUser": {"id": 1, "displayName": "L&amp;A"},
