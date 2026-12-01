@@ -367,6 +367,28 @@ fn parse(html: &str, handler: &mut dyn Handler) {
     }
 }
 
+/// Text that InfoMentor sends HTML-escaped although it is meant as plain text (message subjects
+/// and plain-text bodies): entities are decoded, any markup is dropped, line breaks are kept.
+pub fn decode_text(text: &str) -> String {
+    if !text.contains(['&', '<']) {
+        return text.to_owned();
+    }
+    struct Decoded(String);
+    impl Handler for Decoded {
+        fn open(&mut self, name: &str, _attributes: &[(String, String)]) {
+            if name == "br" {
+                self.0.push('\n');
+            }
+        }
+        fn text(&mut self, text: &str) {
+            self.0.push_str(text);
+        }
+    }
+    let mut decoded = Decoded(String::new());
+    parse(text, &mut decoded);
+    decoded.0
+}
+
 /// The readable text of school-authored HTML (calendar events, news): block elements and `<br>`
 /// become line breaks, `<li>` a bullet, scripts and styles are dropped, runs of blank lines and
 /// spaces collapse. Entities are decoded by the tokenizer; nothing is evaluated.
@@ -597,6 +619,16 @@ pub fn parent_scripts(html: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoded_text_keeps_its_lines() {
+        assert_eq!(
+            decode_text("Skridskor åk 1 &amp; 2\r\n4/12:  12:50"),
+            "Skridskor åk 1 & 2\n4/12:  12:50"
+        );
+        assert_eq!(decode_text("a < b"), "a < b");
+        assert_eq!(decode_text("no entities"), "no entities");
+    }
 
     #[test]
     fn plain_text_keeps_lines_and_drops_markup() {

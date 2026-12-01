@@ -541,9 +541,12 @@ impl Client {
                     }
                 }
             };
+            let items = school::fold_duplicates(
+                page.items.into_iter().map(school::decode_message).collect(),
+            );
             // The live endpoint reports page: 0 even when it correctly applies a requested page.
             Ok(json!({
-                "items": page.items,
+                "items": items,
                 "skipped": page.skipped,
                 "more": page.more,
                 "page": input.page,
@@ -574,7 +577,7 @@ impl Client {
                 "No registered child can see this message. Use an ID from infomentor_get_messages.",
             ))?;
             Ok(json!({
-                "message": message,
+                "message": school::decode_message(message),
                 "retrievedAt": js::iso_string(js::now_ms()),
             }))
         })
@@ -591,14 +594,7 @@ impl Client {
             let (start, end) = (input.start.clone(), input.end.clone());
             let children = each_child(http, signal, |http, _| {
                 let timetable = match http.parent.as_ref().is_some_and(Parent::has_timetable) {
-                    true => timetable(http, signal)?
-                        .items
-                        .into_iter()
-                        .filter(|item| {
-                            let day = text(item, "start").get(..10).unwrap_or_default();
-                            day >= start.as_str() && day <= end.as_str()
-                        })
-                        .collect(),
+                    true => school::timetable(http, signal, &start, &end)?.items,
                     false => Vec::new(),
                 };
                 let (events, skipped) = school::calendar(http, signal, &start, &end)?;

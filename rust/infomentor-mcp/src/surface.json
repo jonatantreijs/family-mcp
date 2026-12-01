@@ -338,7 +338,7 @@
   },
   {
    "name": "infomentor_get_messages",
-   "description": "List messages available to the current parent session. Each child sees a different set of messages: pass allChildren to read and merge every child's messages. Supports inbox/sent folders, text search, and 1-based paging (default 20, maximum 100 per page). Malformed message items are skipped and counted in skipped. Returns subjects, senders, IDs, and original isNew flags; use infomentor_get_message for a body. Without allChildren it does not switch children. Does not mark messages read.",
+   "description": "List messages available to the current parent session. Each child sees a different set of messages: pass allChildren to read and merge every child's messages. Supports inbox/sent folders, text search, and 1-based paging (default 20, maximum 100 per page). Malformed message items are skipped and counted in skipped. Returns subjects, senders, IDs, and original isNew flags; copies of one message are folded into one item with duplicateIds, and HTML entities are decoded; use infomentor_get_message for a body. Without allChildren it does not switch children. Does not mark messages read.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -428,6 +428,13 @@
           "type": "string"
          },
          "description": "Children whose context showed the message (allChildren only)."
+        },
+        "duplicateIds": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "description": "Ids of other copies of the same message (same sender, subject and day), folded into this item."
         }
        },
        "required": [

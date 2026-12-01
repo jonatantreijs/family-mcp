@@ -6,9 +6,10 @@
 use serde_json::{Map, Value, json};
 
 use crate::error::{Code, Fail, Result};
-use crate::html::plain_text;
+use crate::html::{decode_text, plain_text};
 use crate::http::{Http, Pupil};
 use crate::session::{parent_url, trusted_url};
+use crate::shapes::{self, Feed};
 use crate::signal::Signal;
 
 /// Run `read` once per registered child, each time with that child selected, then select the
@@ -160,6 +161,22 @@ pub fn calendar(
     Ok((parsed, skipped))
 }
 
+/// The selected child's timetable lessons between two dates (inclusive). The Hub's week view
+/// asks `gettimetablelist` with an exclusive `end`.
+pub fn timetable(http: &mut Http, signal: &Signal, start: &str, end: &str) -> Result<Feed> {
+    let day = crate::js::iso_datetime(&format!("{end}T00:00:00Z")).ok_or(Fail::Unknown)?;
+    let after = &crate::js::iso_string(day + 86_400_000.0)[..10];
+    http.read_app_data(
+        "timetable/timetable/gettimetablelist",
+        &[("start", start.to_owned()), ("end", after.to_owned())],
+        signal,
+        |value| {
+            let (items, skipped) = shapes::items(&shapes::TIMETABLE_ENTRY, value.as_array()?);
+            Some(Feed { items, skipped })
+        },
+    )
+}
+
 /// One news item from `GetNewsList`; `None` without an id.
 pub fn news_item(item: &Value) -> Option<Value> {
     Some(json!({
@@ -238,6 +255,62 @@ pub fn merge_by_id(per_child: Vec<(Pupil, Vec<Value>)>) -> Vec<Value> {
     merged
 }
 
+/// Decode the HTML entities InfoMentor leaves in a message's subject, sender names and body.
+pub fn decode_message(mut message: Value) -> Value {
+    for key in ["messageSubject", "messageBodyPlainText"] {
+        if let Some(text) = message[key].as_str() {
+            message[key] = json!(decode_text(text));
+        }
+    }
+    let decode = |user: &mut Value| {
+        if let Some(name) = user["displayName"].as_str() {
+            user["displayName"] = json!(decode_text(name));
+        }
+    };
+    decode(&mut message["sentUser"]);
+    if let Some(users) = message["toUsers"].as_array_mut() {
+        users.iter_mut().for_each(decode);
+    }
+    message
+}
+
+/// InfoMentor delivers some messages as several copies with their own ids (same sender,
+/// subject and day). Keep the first of each and list the others' ids in `duplicateIds`, so an
+/// agent reports it once; any copy's id still opens it.
+pub fn fold_duplicates(items: Vec<Value>) -> Vec<Value> {
+    let key = |item: &Value| {
+        (
+            item["sentUser"]["id"].as_i64(),
+            text(item, "messageSubject"),
+            text(item, "timeSent"),
+        )
+    };
+    let mut folded: Vec<Value> = Vec::new();
+
+    for item in items {
+        match folded.iter_mut().find(|known| key(known) == key(&item)) {
+            Some(known) => {
+                if known.get("duplicateIds").is_none() {
+                    known["duplicateIds"] = json!([]);
+                }
+                if let Some(ids) = known["duplicateIds"].as_array_mut() {
+                    ids.push(item["id"].clone());
+                }
+                let seen = item["childIds"].as_array().cloned().unwrap_or_default();
+                if let Some(ids) = known["childIds"].as_array_mut() {
+                    for id in seen {
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+            None => folded.push(item),
+        }
+    }
+    folded
+}
+
 /// A message's details, or `None` when InfoMentor answers an empty body: the message is not
 /// visible to the selected child.
 pub fn message_if_visible(
@@ -313,6 +386,28 @@ mod tests {
                 .ends_with("/Resources/Resource/Download/1?api=IM2")
         );
         assert_eq!(links[1]["url"], Value::Null);
+    }
+
+    #[test]
+    fn message_copies_fold_into_one() {
+        let message = |id: i64, subject: &str| json!({"id": id, "sentUser": {"id": 7, "displayName": "A"}, "messageSubject": subject, "timeSent": "2026-11-19"});
+        let folded = fold_duplicates(vec![
+            message(11, "Skridskor"),
+            message(10, "Skridskor"),
+            message(9, "Simning"),
+        ]);
+        assert_eq!(folded.len(), 2);
+        assert_eq!(folded[0]["duplicateIds"], json!([10]));
+        assert!(folded[1].get("duplicateIds").is_none());
+
+        let decoded = decode_message(json!({
+            "messageSubject": "Åk 1 &amp; 2", "sentUser": {"id": 1, "displayName": "L&amp;A"},
+            "toUsers": [{"id": 2, "displayName": "J&amp;J"}], "messageBodyPlainText": "a &amp; b"
+        }));
+        assert_eq!(decoded["messageSubject"], "Åk 1 & 2");
+        assert_eq!(decoded["sentUser"]["displayName"], "L&A");
+        assert_eq!(decoded["toUsers"][0]["displayName"], "J&J");
+        assert_eq!(decoded["messageBodyPlainText"], "a & b");
     }
 
     #[test]
