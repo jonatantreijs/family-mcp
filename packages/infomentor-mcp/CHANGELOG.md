@@ -6,6 +6,9 @@ Released from the jonatantreijs/family-mcp fork.
 
 - Swedish InfoMentor support: BankID browser sign-in, child switching, and
   calendar, news, and learning-log tools.
+- The TypeScript server gains the same region setting and read tools, so the
+  Rust executable again matches it in the parity tests. BankID browser sign-in
+  stays in the native executable only.
 - Release tags, archives, and the installer now come from
   `jonatantreijs/family-mcp`. The `-se` prerelease suffix keeps fork versions
   apart from upstream `infomentor-mcp` releases.

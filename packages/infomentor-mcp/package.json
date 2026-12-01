@@ -62,6 +62,9 @@
         "infomentor_select_child",
         "infomentor_get_messages",
         "infomentor_get_message",
+        "infomentor_get_calendar",
+        "infomentor_get_news",
+        "infomentor_get_learnlog",
         "infomentor_get_notifications",
         "infomentor_collect_updates"
       ],

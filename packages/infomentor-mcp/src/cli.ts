@@ -6,7 +6,7 @@ import { startStdio } from '@family-mcp/mcp-runtime';
 import { importSession, login } from './login.js';
 import { InfoMentorClient } from './client.js';
 import { createServer, packageInfo, type ServerOptions } from './server.js';
-import { InfoMentorError, sessionPath } from './session.js';
+import { InfoMentorError, region, sessionPath } from './session.js';
 import { checkStoreAtStartup, deleteCredentialsAdvice, migrate } from './store.js';
 
 const help = [
@@ -104,6 +104,9 @@ async function main(): Promise<void> {
     return;
   }
 
+  // An invalid INFOMENTOR_REGION is refused before anything runs; help and version never read it.
+  region();
+
   // The store is checked before anything serves or touches it; help and version never do.
   if (!(await checkStoreAtStartup())) {
     process.exitCode = 1;
@@ -163,6 +166,19 @@ async function main(): Promise<void> {
 
           return;
         }
+
+        // Swedish BankID sign-in opens a browser window, which only the native executable does.
+        if (region() === 'se' && values.credentials)
+          throw new InfoMentorError(
+            'INVALID_CONFIGURATION',
+            'Swedish InfoMentor signs in with BankID, not a password. Run infomentor-mcp login without --credentials.',
+          );
+
+        if (region() === 'se')
+          throw new InfoMentorError(
+            'INVALID_CONFIGURATION',
+            'Swedish BankID sign-in needs the native infomentor-mcp executable. Use it, or import a captured session with --import.',
+          );
 
         const timeout = z.coerce
           .number()

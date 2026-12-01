@@ -18,6 +18,17 @@ import {
 } from './collection.js';
 import type { InfoMentorHttp } from './http.js';
 import {
+  calendar,
+  decodeMessage,
+  eachChild,
+  foldDuplicates,
+  learnlog,
+  mergeById,
+  messageIfVisible,
+  news,
+  lessons,
+} from './school.js';
+import {
   InfoMentorError,
   selectChildRequestSchema,
   messagesRequestSchema,
@@ -29,6 +40,14 @@ import {
   timetableResponseSchema,
   sessionPath,
   throwIfAborted,
+  calendarRange,
+  calendarRequestSchema,
+  newsRequestSchema,
+  type Calendar,
+  type CalendarRequest,
+  type Learnlog,
+  type News,
+  type NewsRequest,
   type Overview,
   type SelectChildRequest,
   type SessionOptions,
@@ -356,22 +375,42 @@ export class InfoMentorClient {
     const input = messagesRequestSchema.parse(request);
 
     return this.read(async (http, activeSignal) => {
-      const data = await http.readAppData(
-        'Message/message/GetMessages',
-        {
-          page: String(input.page),
-          pageSize: String(input.pageSize),
-          messageText: input.search,
-          inbox: String(input.folder === 'inbox'),
-          sentItems: String(input.folder === 'sent'),
-        },
-        messagesPageResponseSchema,
-        activeSignal,
-      );
+      const read = () =>
+        http.readAppData(
+          'Message/message/GetMessages',
+          {
+            page: String(input.page),
+            pageSize: String(input.pageSize),
+            messageText: input.search,
+            inbox: String(input.folder === 'inbox'),
+            sentItems: String(input.folder === 'sent'),
+          },
+          messagesPageResponseSchema,
+          activeSignal,
+        );
+
+      let data: Pick<Messages, 'items' | 'more' | 'skipped'>;
+
+      if (input.allChildren) {
+        // Each child sees a different set of messages; the pages are merged by id.
+        const pages = await eachChild(http, activeSignal, read);
+        const items = mergeById(pages.map(([pupil, page]) => [pupil, page.items]));
+
+        items.sort((a, b) =>
+          a.timeSent === b.timeSent ? b.id - a.id : a.timeSent < b.timeSent ? 1 : -1,
+        );
+        data = {
+          items,
+          more: pages.some(([, page]) => page.more),
+          skipped: pages.reduce((sum, [, page]) => sum + page.skipped, 0),
+        };
+      } else data = await read();
 
       // The live endpoint reports page: 0 even when it correctly applies a requested page.
       return {
-        ...data,
+        items: foldDuplicates(data.items.map(decodeMessage)),
+        skipped: data.skipped,
+        more: data.more,
         page: input.page,
         pageSize: input.pageSize,
         folder: input.folder,
@@ -383,18 +422,97 @@ export class InfoMentorClient {
   getMessage(request: MessageRequest, signal?: AbortSignal): Promise<Message> {
     const { id } = messageRequestSchema.parse(request);
 
-    return this.read(
-      async (http, activeSignal) => ({
-        message: await http.readAppData(
-          'Message/message/GetMessage',
-          { id: String(id) },
-          messageDetailSchema,
-          activeSignal,
-        ),
+    return this.read(async (http, activeSignal) => {
+      // InfoMentor answers an empty body for a message the selected child cannot see, so the
+      // other children are tried before giving up.
+      const message =
+        (await messageIfVisible(http, activeSignal, id)) ??
+        (await eachChild(http, activeSignal, () => messageIfVisible(http, activeSignal, id))).find(
+          ([, found]) => found,
+        )?.[1];
+
+      if (!message)
+        throw new InfoMentorError(
+          'UNEXPECTED_PAGE',
+          'No registered child can see this message. Use an ID from infomentor_get_messages.',
+        );
+
+      return { message: decodeMessage(message), retrievedAt: new Date().toISOString() };
+    }, signal);
+  }
+
+  getCalendar(request: CalendarRequest, signal?: AbortSignal): Promise<Calendar> {
+    const { startDate, endDate } = calendarRange(calendarRequestSchema.parse(request));
+
+    return this.read(async (http, activeSignal) => {
+      const children = await eachChild(http, activeSignal, async () => {
+        const timetable = http.parent?.apps.some((app) => app.codeName === 'timetable')
+          ? await lessons(http, activeSignal, startDate, endDate)
+          : [];
+
+        const { events, skipped } = await calendar(http, activeSignal, startDate, endDate);
+
+        return { events, timetable, skipped };
+      });
+
+      return {
+        startDate,
+        endDate,
+        children: children.map(([pupil, read]) => ({
+          childId: pupil.id,
+          name: pupil.name,
+          events: read.events,
+          timetable: read.timetable,
+          skipped: read.skipped,
+        })),
         retrievedAt: new Date().toISOString(),
-      }),
-      signal,
-    );
+      };
+    }, signal);
+  }
+
+  getNews(request: NewsRequest = {}, signal?: AbortSignal): Promise<News> {
+    const { limit } = newsRequestSchema.parse(request);
+
+    return this.read(async (http, activeSignal) => {
+      let skipped = 0;
+
+      const perChild = await eachChild(http, activeSignal, async () => {
+        const read = await news(http, activeSignal);
+
+        skipped += read.skipped;
+
+        return read.items;
+      });
+
+      const items = mergeById(perChild);
+
+      items.sort((a, b) =>
+        a.publishedDate === b.publishedDate ? 0 : a.publishedDate < b.publishedDate ? 1 : -1,
+      );
+
+      return {
+        items: items.slice(0, limit),
+        more: items.length > limit,
+        skipped,
+        retrievedAt: new Date().toISOString(),
+      };
+    }, signal);
+  }
+
+  getLearnlog(signal?: AbortSignal): Promise<Learnlog> {
+    return this.read(async (http, activeSignal) => {
+      const children = await eachChild(http, activeSignal, () => learnlog(http, activeSignal));
+
+      return {
+        children: children.map(([pupil, read]) => ({
+          childId: pupil.id,
+          name: pupil.name,
+          entries: read.entries,
+          skipped: read.skipped,
+        })),
+        retrievedAt: new Date().toISOString(),
+      };
+    }, signal);
   }
 
   getNotifications(

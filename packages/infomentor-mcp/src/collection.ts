@@ -10,7 +10,7 @@ import {
 import { z } from 'zod';
 import {
   InfoMentorError,
-  PARENT_URL,
+  parentUrl,
   messageDetailSchema,
   messagesPageSchema,
   notificationsDataSchema,
@@ -182,7 +182,7 @@ function checkedParent(parent: CollectionParent): CollectionParent {
 }
 
 function accountHash(parent: CollectionParent): string {
-  return hash(JSON.stringify([PARENT_URL, parent.account.currentUser.id]));
+  return hash(JSON.stringify([parentUrl(), parent.account.currentUser.id]));
 }
 
 function childList(parent: CollectionParent): string {
