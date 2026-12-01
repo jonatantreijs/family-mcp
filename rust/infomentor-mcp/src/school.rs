@@ -268,7 +268,7 @@ pub fn decode_message(mut message: Value) -> Value {
         }
     };
     decode(&mut message["sentUser"]);
-    if let Some(users) = message["toUsers"].as_array_mut() {
+    if let Some(users) = message.get_mut("toUsers").and_then(Value::as_array_mut) {
         users.iter_mut().for_each(decode);
     }
     message
@@ -408,6 +408,11 @@ mod tests {
         assert_eq!(decoded["sentUser"]["displayName"], "L&A");
         assert_eq!(decoded["toUsers"][0]["displayName"], "J&J");
         assert_eq!(decoded["messageBodyPlainText"], "a & b");
+        // A list item has no recipients and must not gain the key.
+        let listed = decode_message(
+            json!({"messageSubject": "s", "sentUser": {"id": 1, "displayName": "A"}}),
+        );
+        assert!(listed.get("toUsers").is_none());
     }
 
     #[test]
